@@ -1,0 +1,7 @@
+{
+  "appName": "Mochi Merge",
+  "packageId": "com.nibuo.mochimerge",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "internetPermission": true
+}
