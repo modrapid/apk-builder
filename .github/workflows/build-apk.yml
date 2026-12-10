@@ -144,7 +144,7 @@ jobs:
             fi
             # Adaptive icon: foreground must sit inside the safe zone (else launcher zooms/crops it)
             ICON="../workspace/icon.png"
-            ICON_SCALE=80   # % of the 108dp adaptive canvas. Bigger = larger icon (100 = original zoomed look, 62 = fully inside safe zone)
+            ICON_SCALE=73   # % of the 108dp adaptive canvas. Bigger = larger icon (100 = original zoomed look, 62 = fully inside safe zone)
             read R G B A <<< "$(convert "$ICON" -crop 1x1+0+0 +repage -format '%[fx:int(255*r)] %[fx:int(255*g)] %[fx:int(255*b)] %[fx:int(255*a)]' info:)"
             if [ "${A:-255}" -lt 128 ]; then BG_HEX="#FFFFFF"; else BG_HEX=$(printf '#%02X%02X%02X' "$R" "$G" "$B"); fi
             mkdir -p android/app/src/main/res/values
