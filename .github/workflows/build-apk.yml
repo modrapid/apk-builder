@@ -64,10 +64,10 @@ jobs:
           echo "version_code=$VERSION_CODE" >> $GITHUB_OUTPUT
           echo "internet_perm=$INTERNET_PERM" >> $GITHUB_OUTPUT
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Setup Java JDK 17
         uses: actions/setup-java@v4
@@ -166,35 +166,75 @@ jobs:
           chmod +x gradlew
 
           if [ "${{ github.event.inputs.build_type }}" == "release" ]; then
-            if [ -z "$KEYSTORE_BASE64" ]; then
-              echo "::error::Release build requested, but ANDROID_KEYSTORE_BASE64 secret is missing."
+            if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "::error::Release build requested, but one or more signing secrets are missing."
+              echo "Required GitHub Secrets:"
+              echo "  - ANDROID_KEYSTORE_BASE64"
+              echo "  - ANDROID_KEYSTORE_PASSWORD"
+              echo "  - ANDROID_KEY_ALIAS"
+              echo "  - ANDROID_KEY_PASSWORD"
+              echo "Run the 'Generate Android Keystore' workflow first, download the artifact, then add the values as repository secrets."
               exit 1
             fi
 
             echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
 
-            cat << 'EOF' >> app/build.gradle
+            # Use Gradle injected signing properties (does not require editing build.gradle)
+            ./gradlew assembleRelease --no-daemon --parallel \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
 
-          android {
-              signingConfigs {
-                  release {
-                      storeFile file('release-keystore.jks')
-                      storePassword System.getenv("KEYSTORE_PASSWORD")
-                      keyAlias System.getenv("KEY_ALIAS")
-                      keyPassword System.getenv("KEY_PASSWORD")
-                  }
-              }
-              buildTypes {
-                  release {
-                      signingConfig signingConfigs.release
-                      minifyEnabled false
-                  }
-              }
-          }
-          EOF
-
-            ./gradlew assembleRelease --no-daemon --parallel
-            cp app/build/outputs/apk/release/app-release.apk ../../output.apk
+            if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+              cp app/build/outputs/apk/release/app-release.apk ../../output.apk
+            elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+              echo "::warning::Injected signing did not sign the APK. Patching build.gradle and rebuilding..."
+              # Patch existing android {} block instead of appending a second one
+              python3 - <<'PY'
+from pathlib import Path
+import re
+p = Path("app/build.gradle")
+src = p.read_text()
+if "signingConfigs" not in src:
+    signing_block = """
+    signingConfigs {
+        release {
+            storeFile file('release-keystore.jks')
+            storePassword System.getenv("KEYSTORE_PASSWORD")
+            keyAlias System.getenv("KEY_ALIAS")
+            keyPassword System.getenv("KEY_PASSWORD")
+        }
+    }
+"""
+    # Insert before buildTypes if present, else before last closing of android block
+    if re.search(r"buildTypes\s*\{", src):
+        src = re.sub(r"(buildTypes\s*\{)", signing_block + r"\n    \1", src, count=1)
+    else:
+        src = re.sub(r"(\n\})", signing_block + r"\1", src, count=1)
+if "signingConfig signingConfigs.release" not in src:
+    src = re.sub(
+        r"(release\s*\{)",
+        r"\1\n            signingConfig signingConfigs.release",
+        src,
+        count=1,
+    )
+p.write_text(src)
+print("Patched app/build.gradle")
+PY
+              ./gradlew assembleRelease --no-daemon --parallel
+              if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+                cp app/build/outputs/apk/release/app-release.apk ../../output.apk
+              else
+                echo "::error::Release APK was not generated after patch."
+                ls -la app/build/outputs/apk/release/ 2>/dev/null || true
+                exit 1
+              fi
+            else
+              echo "::error::Release APK was not generated."
+              ls -la app/build/outputs/apk/release/ 2>/dev/null || true
+              exit 1
+            fi
           else
             ./gradlew assembleDebug --no-daemon --parallel
             cp app/build/outputs/apk/debug/app-debug.apk ../../output.apk
