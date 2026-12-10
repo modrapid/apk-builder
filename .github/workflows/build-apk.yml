@@ -218,7 +218,8 @@ jobs:
             # Ensure release buildType uses the signingConfig
             if ! grep -q "signingConfig signingConfigs.release" app/build.gradle; then
               awk '
-                /release[[:space:]]*\{/ && !done {
+                /buildTypes[[:space:]]*\{/ { inbt = 1 }
+                inbt && /release[[:space:]]*\{/ && !done {
                   print
                   print "            signingConfig signingConfigs.release"
                   done = 1
