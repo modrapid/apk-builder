@@ -168,29 +168,81 @@ jobs:
           if [ "${{ github.event.inputs.build_type }}" == "release" ]; then
             if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
               echo "::error::Release build requested, but one or more signing secrets are missing."
-              echo "Required GitHub Secrets:"
-              echo "  - ANDROID_KEYSTORE_BASE64"
-              echo "  - ANDROID_KEYSTORE_PASSWORD"
-              echo "  - ANDROID_KEY_ALIAS"
-              echo "  - ANDROID_KEY_PASSWORD"
-              echo "Run the 'Generate Android Keystore' workflow first, download the artifact, then add the values as repository secrets."
+              echo "Required GitHub Secrets (Settings → Secrets and variables → Actions):"
+              echo "  ANDROID_KEYSTORE_BASE64"
+              echo "  ANDROID_KEYSTORE_PASSWORD"
+              echo "  ANDROID_KEY_ALIAS"
+              echo "  ANDROID_KEY_PASSWORD"
+              echo "First run the 'Generate Android Keystore' workflow, download the artifact, open secrets.txt, then add each value as a repository secret."
               exit 1
             fi
 
             echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
+            if [ ! -s app/release-keystore.jks ]; then
+              echo "::error::Failed to decode ANDROID_KEYSTORE_BASE64. Secret may be truncated or invalid base64."
+              exit 1
+            fi
 
-            # Sign using Gradle injected properties (no build.gradle edit needed)
-            ./gradlew assembleRelease --no-daemon --parallel \
-              -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            KS_PATH="$(pwd)/app/release-keystore.jks"
+
+            # Write keystore.properties without leading spaces
+            printf '%s\n' \
+              "storeFile=$KS_PATH" \
+              "storePassword=$KEYSTORE_PASSWORD" \
+              "keyAlias=$KEY_ALIAS" \
+              "keyPassword=$KEY_PASSWORD" > keystore.properties
+
+            # Inject signingConfigs into existing android {} block (do NOT append a second android block)
+            if ! grep -q "signingConfigs" app/build.gradle; then
+              awk '
+                /buildTypes[[:space:]]*\{/ && !done {
+                  print "    signingConfigs {"
+                  print "        release {"
+                  print "            def keystorePropertiesFile = rootProject.file(\"keystore.properties\")"
+                  print "            def keystoreProperties = new java.util.Properties()"
+                  print "            if (keystorePropertiesFile.exists()) {"
+                  print "                keystoreProperties.load(new java.io.FileInputStream(keystorePropertiesFile))"
+                  print "                storeFile file(keystoreProperties[\"storeFile\"])"
+                  print "                storePassword keystoreProperties[\"storePassword\"]"
+                  print "                keyAlias keystoreProperties[\"keyAlias\"]"
+                  print "                keyPassword keystoreProperties[\"keyPassword\"]"
+                  print "            }"
+                  print "        }"
+                  print "    }"
+                  done = 1
+                }
+                { print }
+              ' app/build.gradle > app/build.gradle.tmp && mv app/build.gradle.tmp app/build.gradle
+            fi
+
+            # Ensure release buildType uses the signingConfig
+            if ! grep -q "signingConfig signingConfigs.release" app/build.gradle; then
+              awk '
+                /release[[:space:]]*\{/ && !done {
+                  print
+                  print "            signingConfig signingConfigs.release"
+                  done = 1
+                  next
+                }
+                { print }
+              ' app/build.gradle > app/build.gradle.tmp && mv app/build.gradle.tmp app/build.gradle
+            fi
+
+            echo "=== Signing-related lines in app/build.gradle ==="
+            grep -n "signingConfig\|signingConfigs\|keystore" app/build.gradle || true
+            echo "=== keystore.properties ==="
+            cat keystore.properties | sed 's/Password=.*/Password=***/'
+
+            ./gradlew assembleRelease --no-daemon --parallel --stacktrace
 
             if [ -f app/build/outputs/apk/release/app-release.apk ]; then
               cp app/build/outputs/apk/release/app-release.apk ../../output.apk
+            elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+              echo "::error::APK was built but remains UNSIGNED. Signing config was not applied."
+              exit 1
             else
-              echo "::error::Release APK was not generated. Listing outputs:"
-              find app/build/outputs -name "*.apk" 2>/dev/null || true
+              echo "::error::Release APK was not generated."
+              find app/build/outputs -type f -name "*.apk" 2>/dev/null || true
               exit 1
             fi
           else
