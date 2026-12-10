@@ -1,0 +1,167 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { verifyRequestAuth, getGitHubConfig } from '@/lib/auth';
+import { ProjectConfig, ProjectFile, validatePackageId, sanitizeRelativePath } from '@/lib/types';
+
+export async function POST(req: NextRequest) {
+  if (!verifyRequestAuth(req)) {
+    return NextResponse.json({ error: 'Unauthorized: Invalid access password.' }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json();
+    const config: ProjectConfig = body.config;
+    const files: ProjectFile[] = body.files;
+
+    if (!config || !validatePackageId(config.packageId)) {
+      return NextResponse.json(
+        { error: 'Invalid Package ID. Must be lowercase reverse-domain format (e.g., com.personal.myapp).' },
+        { status: 400 }
+      );
+    }
+
+    if (!config.appName || config.appName.trim().length === 0 || config.appName.length > 50) {
+      return NextResponse.json({ error: 'App Name must be 1-50 characters.' }, { status: 400 });
+    }
+
+    if (!Array.isArray(files) || files.length === 0) {
+      return NextResponse.json({ error: 'Project has no files.' }, { status: 400 });
+    }
+
+    const hasIndex = files.some((f) => sanitizeRelativePath(f.path) === 'index.html');
+    if (!hasIndex) {
+      return NextResponse.json({ error: 'Project must contain an index.html file at the root.' }, { status: 400 });
+    }
+
+    const { token, owner, repo } = getGitHubConfig();
+    const headers = {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'Content-Type': 'application/json',
+    };
+
+    const baseUrl = `https://api.github.com/repos/${owner}/${repo}`;
+
+    const repoRes = await fetch(baseUrl, { headers });
+    if (!repoRes.ok) {
+      throw new Error(`Failed to access GitHub repository: ${repoRes.statusText}`);
+    }
+    const repoData = await repoRes.json();
+    const defaultBranch = repoData.default_branch || 'main';
+
+    const refRes = await fetch(`${baseUrl}/git/ref/heads/${defaultBranch}`, { headers });
+    if (!refRes.ok) {
+      throw new Error(`Failed to fetch base branch ref: ${refRes.statusText}`);
+    }
+    const refData = await refRes.json();
+    const baseCommitSha = refData.object.sha;
+
+    const treeItems: { path: string; mode: string; type: string; sha: string }[] = [];
+
+    const createBlob = async (content: string, encoding: 'utf-8' | 'base64') => {
+      const blobRes = await fetch(`${baseUrl}/git/blobs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ content, encoding }),
+      });
+      if (!blobRes.ok) {
+        const err = await blobRes.text();
+        throw new Error(`GitHub Blob creation failed: ${err}`);
+      }
+      const data = await blobRes.json();
+      return data.sha as string;
+    };
+
+    const cleanConfig = {
+      appName: config.appName.trim(),
+      packageId: config.packageId.trim(),
+      versionName: (config.versionName || '1.0.0').replace(/[^0-9a-zA-Z.-]/g, ''),
+      versionCode: Math.max(1, Math.floor(Number(config.versionCode) || 1)),
+      internetPermission: Boolean(config.internetPermission),
+    };
+    const configSha = await createBlob(JSON.stringify(cleanConfig, null, 2), 'utf-8');
+    treeItems.push({ path: 'workspace/config.json', mode: '100644', type: 'blob', sha: configSha });
+
+    if (config.iconBase64) {
+      const rawBase64 = config.iconBase64.replace(/^data:image\/\w+;base64,/, '');
+      const iconSha = await createBlob(rawBase64, 'base64');
+      treeItems.push({ path: 'workspace/icon.png', mode: '100644', type: 'blob', sha: iconSha });
+    }
+
+    for (const file of files) {
+      const safePath = sanitizeRelativePath(file.path);
+      if (!safePath) {
+        return NextResponse.json({ error: `Unsafe file path detected: ${file.path}` }, { status: 400 });
+      }
+
+      if (file.isBinary) {
+        const rawBase64 = file.content.replace(/^data:[^;]+;base64,/, '');
+        const sha = await createBlob(rawBase64, 'base64');
+        treeItems.push({ path: `workspace/www/${safePath}`, mode: '100644', type: 'blob', sha });
+      } else {
+        const sha = await createBlob(file.content, 'utf-8');
+        treeItems.push({ path: `workspace/www/${safePath}`, mode: '100644', type: 'blob', sha });
+      }
+    }
+
+    const treeRes = await fetch(`${baseUrl}/git/trees`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ base_tree: baseCommitSha, tree: treeItems }),
+    });
+    if (!treeRes.ok) throw new Error('Failed to create Git tree.');
+    const treeData = await treeRes.json();
+
+    const buildId = `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+    const branchName = `build-${buildId}`;
+
+    const commitRes = await fetch(`${baseUrl}/git/commits`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        message: `Cloud APK Build ${buildId}`,
+        tree: treeData.sha,
+        parents: [baseCommitSha],
+      }),
+    });
+    if (!commitRes.ok) throw new Error('Failed to create Git commit.');
+    const commitData = await commitRes.json();
+
+    const createRefRes = await fetch(`${baseUrl}/git/refs`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ref: `refs/heads/${branchName}`,
+        sha: commitData.sha,
+      }),
+    });
+    if (!createRefRes.ok) throw new Error('Failed to create temporary build branch.');
+
+    const dispatchRes = await fetch(`${baseUrl}/actions/workflows/build-apk.yml/dispatches`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        ref: defaultBranch,
+        inputs: {
+          build_id: buildId,
+          branch_name: branchName,
+          build_type: config.buildType === 'release' ? 'release' : 'debug',
+        },
+      }),
+    });
+
+    if (!dispatchRes.ok) {
+      const errText = await dispatchRes.text();
+      throw new Error(`Failed to trigger GitHub Actions workflow: ${errText}`);
+    }
+
+    return NextResponse.json({
+      success: true,
+      buildId,
+      branchName,
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Unexpected server error';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
