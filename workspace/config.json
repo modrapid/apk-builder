@@ -1,0 +1,7 @@
+{
+  "appName": "My Pocket App",
+  "packageId": "com.personal.pocketapp",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "internetPermission": true
+}
