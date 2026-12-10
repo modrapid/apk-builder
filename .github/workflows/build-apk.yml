@@ -144,6 +144,7 @@ jobs:
             fi
             # Adaptive icon: foreground must sit inside the safe zone (else launcher zooms/crops it)
             ICON="../workspace/icon.png"
+            ICON_SCALE=80   # % of the 108dp adaptive canvas. Bigger = larger icon (100 = original zoomed look, 62 = fully inside safe zone)
             read R G B A <<< "$(convert "$ICON" -crop 1x1+0+0 +repage -format '%[fx:int(255*r)] %[fx:int(255*g)] %[fx:int(255*b)] %[fx:int(255*a)]' info:)"
             if [ "${A:-255}" -lt 128 ]; then BG_HEX="#FFFFFF"; else BG_HEX=$(printf '#%02X%02X%02X' "$R" "$G" "$B"); fi
             mkdir -p android/app/src/main/res/values
@@ -151,7 +152,7 @@ jobs:
 
             for density in mdpi:48:108 hdpi:72:162 xhdpi:96:216 xxhdpi:144:324 xxxhdpi:192:432; do
               IFS=: read folder size fgsize <<< "$density"
-              inner=$(( fgsize * 62 / 100 ))
+              inner=$(( fgsize * ICON_SCALE / 100 ))
               target_dir="android/app/src/main/res/mipmap-${folder}"
               mkdir -p "$target_dir"
               convert "$ICON" -resize "${size}x${size}!" "$target_dir/ic_launcher.png"
