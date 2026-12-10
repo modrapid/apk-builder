@@ -1,182 +1,214 @@
 name: Build Android APK
-​on:
-workflow_dispatch:
-inputs:
-build_id:
-description: 'Unique Build Identifier'
-required: true
-type: string
-branch_name:
-description: 'Temporary branch containing workspace payload'
-required: true
-type: string
-build_type:
-description: 'debug or release'
-required: true
-default: 'debug'
-type: string
-​jobs:
-compile-android-apk:
-runs-on: ubuntu-latest
-timeout-minutes: 25
-​steps:
-- name: Checkout Workspace Payload
-uses: actions/checkout@v4
-with:
-ref: ${{ github.event.inputs.branch_name }}
-fetch-depth: 1
-​- name: Validate Payload & Metadata
-id: meta
-run: |
-if [ ! -f "workspace/config.json" ] || [ ! -d "workspace/www" ]; then
-echo "::error::Invalid workspace structure. Missing config.json or www directory."
-exit 1
-fi
-if [ ! -f "workspace/www/index.html" ]; then
-echo "::error::Missing required index.html entry point."
-exit 1
-fi
-​APP_ID=(jq -r '.packageId' workspace/config.json)
-APP_NAME=(jq -r '.appName' workspace/config.json)
-VERSION_NAME=(jq -r '.versionName' workspace/config.json)
-VERSION_CODE=(jq -r '.versionCode' workspace/config.json)
-INTERNET_PERM=$(jq -r '.internetPermission' workspace/config.json)
-​if [[ ! "APP_ID" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+ ]]; then
-echo "::error::Invalid Java Package ID format: $APP_ID"
-exit 1
-fi
-​if [[ ! "VERSION_CODE" =~ ^[0-9]+ ]]; then
-echo "::error::Version code must be an integer."
-exit 1
-fi
-​echo "app_id=$APP_ID" >> $GITHUB_OUTPUT
-echo "app_name=$APP_NAME" >> $GITHUB_OUTPUT
-echo "version_name=$VERSION_NAME" >> $GITHUB_OUTPUT
-echo "version_code=$VERSION_CODE" >> $GITHUB_OUTPUT
-echo "internet_perm=$INTERNET_PERM" >> $GITHUB_OUTPUT
-​- name: Setup Node.js 20
-uses: actions/setup-node@v4
-with:
-node-version: '20'
-​- name: Setup Java JDK 17
-uses: actions/setup-java@v4
-with:
-distribution: 'temurin'
-java-version: '17'
-​- name: Setup Android SDK
-run: |
-ANDROID_SDK_ROOT="$HOME/android-sdk"
-mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
-cd "$ANDROID_SDK_ROOT/cmdline-tools"
-curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o cmdline-tools.zip
-unzip -q cmdline-tools.zip
-rm cmdline-tools.zip
-mv cmdline-tools latest
-​yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null
-"$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" 
-"platform-tools" 
-"platforms;android-34" 
-"build-tools;34.0.0"
-​echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
-echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
-echo "$ANDROID_SDK_ROOT/platform-tools" >> $GITHUB_PATH
-echo "$ANDROID_SDK_ROOT/build-tools/34.0.0" >> $GITHUB_PATH
-​- name: Initialize Capacitor Android Project
-run: |
-mkdir -p build-env
-cd build-env
-npm init -y
-npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-​mkdir -p www
-cp -r ../workspace/www/* www/
-​jq -n 
---arg appId "{{ steps.meta.outputs.app_id }}" \
---arg appName "{{ steps.meta.outputs.app_name }}" 
-'{appId: $appId, appName:$appName, webDir: "www", bundledWebRuntime: false}' > capacitor.config.json
-​npx cap add android
-​- name: Configure Android Manifest, Versioning & Icons
-run: |
-cd build-env
-sed -i "s/versionCode 1/versionCode {{ steps.meta.outputs.version_code }}/g" android/app/build.gradle
-sed -i "s/versionName \"1.0\"/versionName \"{{ steps.meta.outputs.version_name }}"/g" android/app/build.gradle
-​if [ "${{ steps.meta.outputs.internet_perm }}" != "true" ]; then
-sed -i '/android.permission.INTERNET/d' android/app/src/main/AndroidManifest.xml
-fi
-​if [ -f "../workspace/icon.png" ]; then
-sudo apt-get update && sudo apt-get install -y imagemagick
-for density in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
-folder="{density%%:*}"
-size="{density##*:}"
-target_dir="android/app/src/main/res/mipmap-{folder}"
-mkdir -p "$target_dir"
-convert "../workspace/icon.png" -resize "${size}x{size}!" "target_dir/ic_launcher.png"
-convert "../workspace/icon.png" -resize "{size}x${size}!" "target_dir/ic_launcher_round.png"
-convert "../workspace/icon.png" -resize "{size}x${size}!" "$target_dir/ic_launcher_foreground.png"
-done
-fi
-​npx cap sync android
-​- name: Configure Signing & Run Gradle Build
-env:
-KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-run: |
-cd build-env/android
-chmod +x gradlew
-​if [ "${{ github.event.inputs.build_type }}" == "release" ]; then
-if [ -z "$KEYSTORE_BASE64" ]; then
-echo "::error::Release build requested, but ANDROID_KEYSTORE_BASE64 secret is missing."
-exit 1
-fi
-​echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
-​cat << 'EOF' >> app/build.gradle
-​android {
-signingConfigs {
-release {
-storeFile file('release-keystore.jks')
-storePassword System.getenv("KEYSTORE_PASSWORD")
-keyAlias System.getenv("KEY_ALIAS")
-keyPassword System.getenv("KEY_PASSWORD")
-}
-}
-buildTypes {
-release {
-signingConfig signingConfigs.release
-minifyEnabled false
-}
-}
-}
-EOF
-​./gradlew assembleRelease --no-daemon
-cp app/build/outputs/apk/release/app-release.apk ../../output.apk
-else
-./gradlew assembleDebug --no-daemon
-cp app/build/outputs/apk/debug/app-debug.apk ../../output.apk
-fi
-​- name: Verify Generated APK
-run: |
-if [ ! -f "output.apk" ]; then
-echo "::error::APK file was not generated."
-exit 1
-fi
-​APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
-if [ -z "$APKSIGNER" ]; then
-echo "::error::apksigner not found in Android SDK."
-exit 1
-fi
-​"$APKSIGNER" verify --verbose output.apk
-ls -lh output.apk
-​- name: Upload APK Artifact
-uses: actions/upload-artifact@v4
-with:
-name: apk-${{ github.event.inputs.build_id }}
-path: output.apk
-retention-days: 3
-if-no-files-found: error
-​- name: Cleanup Temporary Build Branch
-if: always()
-env:
-GH_TOKEN: {{ secrets.GITHUB_TOKEN }}
-run: |
-git push origin --delete "{{ github.event.inputs.branch_name }}" || true
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_id:
+        description: 'Unique Build Identifier'
+        required: true
+        type: string
+      branch_name:
+        description: 'Temporary branch containing workspace payload'
+        required: true
+        type: string
+      build_type:
+        description: 'debug or release'
+        required: true
+        default: 'debug'
+        type: string
+
+jobs:
+  compile-android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout Workspace Payload
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.branch_name }}
+          fetch-depth: 1
+
+      - name: Validate Payload & Metadata
+        id: meta
+        run: |
+          if [ ! -f "workspace/config.json" ] || [ ! -d "workspace/www" ]; then
+            echo "::error::Invalid workspace structure. Missing config.json or www directory."
+            exit 1
+          fi
+          if [ ! -f "workspace/www/index.html" ]; then
+            echo "::error::Missing required index.html entry point."
+            exit 1
+          fi
+
+          APP_ID=$(jq -r '.packageId' workspace/config.json)
+          APP_NAME=$(jq -r '.appName' workspace/config.json)
+          VERSION_NAME=$(jq -r '.versionName' workspace/config.json)
+          VERSION_CODE=$(jq -r '.versionCode' workspace/config.json)
+          INTERNET_PERM=$(jq -r '.internetPermission' workspace/config.json)
+
+          if [[ ! "$APP_ID" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]]; then
+            echo "::error::Invalid Java Package ID format: $APP_ID"
+            exit 1
+          fi
+
+          if [[ ! "$VERSION_CODE" =~ ^[0-9]+$ ]]; then
+            echo "::error::Version code must be an integer."
+            exit 1
+          fi
+
+          echo "app_id=$APP_ID" >> $GITHUB_OUTPUT
+          echo "app_name=$APP_NAME" >> $GITHUB_OUTPUT
+          echo "version_name=$VERSION_NAME" >> $GITHUB_OUTPUT
+          echo "version_code=$VERSION_CODE" >> $GITHUB_OUTPUT
+          echo "internet_perm=$INTERNET_PERM" >> $GITHUB_OUTPUT
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        run: |
+          ANDROID_SDK_ROOT="$HOME/android-sdk"
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+          cd "$ANDROID_SDK_ROOT/cmdline-tools"
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o cmdline-tools.zip
+          unzip -q cmdline-tools.zip
+          rm cmdline-tools.zip
+          mv cmdline-tools latest
+
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> $GITHUB_PATH
+          echo "$ANDROID_SDK_ROOT/build-tools/34.0.0" >> $GITHUB_PATH
+
+      - name: Initialize Capacitor Android Project
+        run: |
+          mkdir -p build-env
+          cd build-env
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+          mkdir -p www
+          cp -r ../workspace/www/* www/
+
+          jq -n \
+            --arg appId "${{ steps.meta.outputs.app_id }}" \
+            --arg appName "${{ steps.meta.outputs.app_name }}" \
+            '{appId: $appId, appName: $appName, webDir: "www", bundledWebRuntime: false}' > capacitor.config.json
+
+          npx cap add android
+
+      - name: Configure Android Manifest, Versioning & Icons
+        run: |
+          cd build-env
+          sed -i "s/versionCode 1/versionCode ${{ steps.meta.outputs.version_code }}/g" android/app/build.gradle
+          sed -i "s/versionName \"1.0\"/versionName \"${{ steps.meta.outputs.version_name }}\"/g" android/app/build.gradle
+
+          if [ "${{ steps.meta.outputs.internet_perm }}" != "true" ]; then
+            sed -i '/android.permission.INTERNET/d' android/app/src/main/AndroidManifest.xml
+          fi
+
+          if [ -f "../workspace/icon.png" ]; then
+            sudo apt-get update && sudo apt-get install -y imagemagick
+            for density in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+              folder="${density%%:*}"
+              size="${density##*:}"
+              target_dir="android/app/src/main/res/mipmap-${folder}"
+              mkdir -p "$target_dir"
+              convert "../workspace/icon.png" -resize "${size}x${size}!" "$target_dir/ic_launcher.png"
+              convert "../workspace/icon.png" -resize "${size}x${size}!" "$target_dir/ic_launcher_round.png"
+              convert "../workspace/icon.png" -resize "${size}x${size}!" "$target_dir/ic_launcher_foreground.png"
+            done
+          fi
+
+          npx cap sync android
+
+      - name: Configure Signing & Run Gradle Build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd build-env/android
+          chmod +x gradlew
+
+          if [ "${{ github.event.inputs.build_type }}" == "release" ]; then
+            if [ -z "$KEYSTORE_BASE64" ]; then
+              echo "::error::Release build requested, but ANDROID_KEYSTORE_BASE64 secret is missing."
+              exit 1
+            fi
+
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
+
+            cat << 'EOF' >> app/build.gradle
+
+          android {
+              signingConfigs {
+                  release {
+                      storeFile file('release-keystore.jks')
+                      storePassword System.getenv("KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("KEY_ALIAS")
+                      keyPassword System.getenv("KEY_PASSWORD")
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }
+              }
+          }
+          EOF
+
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../../output.apk
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../../output.apk
+          fi
+
+      - name: Verify Generated APK
+        run: |
+          if [ ! -f "output.apk" ]; then
+            echo "::error::APK file was not generated."
+            exit 1
+          fi
+
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in Android SDK."
+            exit 1
+          fi
+
+          "$APKSIGNER" verify --verbose output.apk
+          ls -lh output.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ github.event.inputs.build_id }}
+          path: output.apk
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Cleanup Temporary Build Branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git push origin --delete "${{ github.event.inputs.branch_name }}" || true
