@@ -65,24 +65,22 @@ distribution: 'temurin'
 java-version: '17'
 ​- name: Setup Android SDK
 run: |
-set -e
 ANDROID_SDK_ROOT="$HOME/android-sdk"
-CMDLINE_TOOLS_DIR="$ANDROID_SDK_ROOT/cmdline-tools"
-mkdir -p "$CMDLINE_TOOLS_DIR"
-​curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -o /tmp/cmdline-tools.zip
-unzip -q /tmp/cmdline-tools.zip -d "$CMDLINE_TOOLS_DIR"
-mv "$CMDLINE_TOOLS_DIR/cmdline-tools" "$CMDLINE_TOOLS_DIR/latest"
-rm -f /tmp/cmdline-tools.zip
-​export ANDROID_SDK_ROOT ANDROID_HOME="$ANDROID_SDK_ROOT"
-export PATH="$CMDLINE_TOOLS_DIR/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH"
-​yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null
-sdkmanager --sdk_root="$ANDROID_SDK_ROOT" 
+mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+cd "$ANDROID_SDK_ROOT/cmdline-tools"
+curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o cmdline-tools.zip
+unzip -q cmdline-tools.zip
+rm cmdline-tools.zip
+mv cmdline-tools latest
+​yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" --licenses > /dev/null
+"$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" 
 "platform-tools" 
 "platforms;android-34" 
 "build-tools;34.0.0"
-​echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
-echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
-echo "$CMDLINE_TOOLS_DIR/latest/bin:$ANDROID_SDK_ROOT/platform-tools" >> $GITHUB_PATH
+​echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+echo "$ANDROID_SDK_ROOT/platform-tools" >> $GITHUB_PATH
+echo "$ANDROID_SDK_ROOT/build-tools/34.0.0" >> $GITHUB_PATH
 ​- name: Initialize Capacitor Android Project
 run: |
 mkdir -p build-env
