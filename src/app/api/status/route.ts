@@ -22,7 +22,8 @@ export async function GET(req: NextRequest) {
     };
     const baseUrl = `https://api.github.com/repos/${owner}/${repo}`;
 
-    const runsRes = await fetch(`${baseUrl}/actions/workflows/build-apk.yml/runs?per_page=10`, {
+    // Find workflow runs for build-apk.yml
+    const runsRes = await fetch(`${baseUrl}/actions/workflows/build-apk.yml/runs?event=workflow_dispatch&per_page=10`, {
       headers,
       cache: 'no-store',
     });
@@ -34,14 +35,16 @@ export async function GET(req: NextRequest) {
     const runsData = await runsRes.json();
     const runs = runsData.workflow_runs || [];
 
-    let matchedRun = runs.find((r: { display_title?: string }) =>
-      r.display_title?.includes(buildId)
+    // Match the run corresponding to this buildId via run-name (display_title)
+    let matchedRun = runs.find((r: { display_title?: string; name?: string }) =>
+      r.display_title?.includes(buildId) || r.name?.includes(buildId)
     );
 
     if (!matchedRun && runs.length > 0) {
+      // Fallback to most recent workflow_dispatch run created within the last 10 minutes
       const recent = runs[0];
       const ageMs = Date.now() - new Date(recent.created_at).getTime();
-      if (ageMs < 120000) {
+      if (ageMs < 600000) {
         matchedRun = recent;
       }
     }
@@ -55,6 +58,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    // Fetch jobs and steps for granular progress
     const jobsRes = await fetch(`${baseUrl}/actions/runs/${matchedRun.id}/jobs`, {
       headers,
       cache: 'no-store',
@@ -70,7 +74,10 @@ export async function GET(req: NextRequest) {
     const activeStep = steps.find((s: { status: string }) => s.status === 'in_progress');
     const failedStep = steps.find((s: { conclusion: string | null }) => s.conclusion === 'failure');
 
-    let currentStage = 'Initializing cloud runner...';
+    let currentStage = matchedRun.status === 'queued'
+      ? 'Queued on GitHub Cloud Runner...'
+      : 'Initializing cloud runner...';
+
     if (failedStep) {
       currentStage = `Failed at: ${failedStep.name}`;
     } else if (activeStep) {
@@ -79,6 +86,7 @@ export async function GET(req: NextRequest) {
       currentStage = 'Build Complete & APK Verified';
     }
 
+    // If completed successfully, locate the generated artifact ID
     let artifactId: number | undefined;
     if (matchedRun.status === 'completed' && matchedRun.conclusion === 'success') {
       const artRes = await fetch(`${baseUrl}/actions/runs/${matchedRun.id}/artifacts`, {
