@@ -179,7 +179,7 @@ jobs:
 
             echo "$KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
 
-            # Use Gradle injected signing properties (does not require editing build.gradle)
+            # Sign using Gradle injected properties (no build.gradle edit needed)
             ./gradlew assembleRelease --no-daemon --parallel \
               -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
               -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
@@ -188,51 +188,9 @@ jobs:
 
             if [ -f app/build/outputs/apk/release/app-release.apk ]; then
               cp app/build/outputs/apk/release/app-release.apk ../../output.apk
-            elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-              echo "::warning::Injected signing did not sign the APK. Patching build.gradle and rebuilding..."
-              # Patch existing android {} block instead of appending a second one
-              python3 - <<'PY'
-from pathlib import Path
-import re
-p = Path("app/build.gradle")
-src = p.read_text()
-if "signingConfigs" not in src:
-    signing_block = """
-    signingConfigs {
-        release {
-            storeFile file('release-keystore.jks')
-            storePassword System.getenv("KEYSTORE_PASSWORD")
-            keyAlias System.getenv("KEY_ALIAS")
-            keyPassword System.getenv("KEY_PASSWORD")
-        }
-    }
-"""
-    # Insert before buildTypes if present, else before last closing of android block
-    if re.search(r"buildTypes\s*\{", src):
-        src = re.sub(r"(buildTypes\s*\{)", signing_block + r"\n    \1", src, count=1)
-    else:
-        src = re.sub(r"(\n\})", signing_block + r"\1", src, count=1)
-if "signingConfig signingConfigs.release" not in src:
-    src = re.sub(
-        r"(release\s*\{)",
-        r"\1\n            signingConfig signingConfigs.release",
-        src,
-        count=1,
-    )
-p.write_text(src)
-print("Patched app/build.gradle")
-PY
-              ./gradlew assembleRelease --no-daemon --parallel
-              if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-                cp app/build/outputs/apk/release/app-release.apk ../../output.apk
-              else
-                echo "::error::Release APK was not generated after patch."
-                ls -la app/build/outputs/apk/release/ 2>/dev/null || true
-                exit 1
-              fi
             else
-              echo "::error::Release APK was not generated."
-              ls -la app/build/outputs/apk/release/ 2>/dev/null || true
+              echo "::error::Release APK was not generated. Listing outputs:"
+              find app/build/outputs -name "*.apk" 2>/dev/null || true
               exit 1
             fi
           else
