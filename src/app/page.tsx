@@ -438,7 +438,7 @@ export default function ApkBuilderApp() {
   if (!currentProject) return null;
 
   return (
-    <div className="flex flex-col h-screen max-h-screen overflow-hidden bg-zinc-950">
+    <div className="flex flex-col h-dvh max-h-dvh overflow-hidden bg-zinc-950">
       <header className="flex items-center justify-between px-4 py-3 bg-zinc-900 border-b border-zinc-800 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <select
