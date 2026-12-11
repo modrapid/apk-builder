@@ -21,3 +21,8 @@ textarea::-webkit-scrollbar-thumb {
   background: #3f3f46;
   border-radius: 3px;
 }
+
+/* Respect phone gesture/nav bar area under the bottom navigation */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
