@@ -6,7 +6,7 @@ import {
   Code2, FolderOpen, Play, Settings, Hammer, Plus, Trash2, Upload,
   FileArchive, RefreshCw, Maximize2, Minimize2, CheckCircle2, XCircle,
   Loader2, Download, Lock, ExternalLink, Image as ImageIcon, Save,
-  Copy, History as HistoryIcon, PackageOpen, X,
+  Copy, History as HistoryIcon, PackageOpen, X, ChevronDown, LogOut, Palette, Smartphone, Layers, ShieldCheck, Info, Wrench,
 } from 'lucide-react';
 import {
   ApkProject, ProjectFile, ProjectConfig, BuildStatusResponse, BuildMeta, HistoryItem,
@@ -162,10 +162,72 @@ export default function ApkBuilderApp() {
   const zipUploadRef = useRef<HTMLInputElement>(null);
   const iconUploadRef = useRef<HTMLInputElement>(null);
 
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const storageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingProjects = useRef<ApkProject[] | null>(null);
+  const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
+  const [keyboardOpen, setKeyboardOpen] = useState<boolean>(false);
+
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 2800);
   };
+
+  /** Write the latest projects to localStorage (called after a short pause, and when the page is hidden). */
+  const flushStorage = () => {
+    if (storageTimer.current) {
+      clearTimeout(storageTimer.current);
+      storageTimer.current = null;
+    }
+    const data = pendingProjects.current;
+    if (!data) return;
+    pendingProjects.current = null;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      showToast('Warning: Local storage quota exceeded');
+    }
+    setSaveState('saved');
+  };
+
+  // Keep the layout usable with the on-screen keyboard: hide the bottom nav while typing
+  useEffect(() => {
+    const vv = window.visualViewport;
+    let maxH = vv ? vv.height : window.innerHeight;
+    const isEditable = () => {
+      const el = document.activeElement as HTMLElement | null;
+      return !!el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.tagName === 'SELECT');
+    };
+    const check = () => {
+      const h = vv ? vv.height : window.innerHeight;
+      if (h > maxH) maxH = h;
+      setKeyboardOpen(maxH - h > 140 && isEditable());
+    };
+    const onOrientation = () => {
+      maxH = vv ? vv.height : window.innerHeight;
+      setTimeout(check, 350);
+    };
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flushStorage();
+    };
+    check();
+    vv?.addEventListener('resize', check);
+    window.addEventListener('resize', check);
+    window.addEventListener('orientationchange', onOrientation);
+    window.addEventListener('pagehide', flushStorage);
+    document.addEventListener('visibilitychange', onHide);
+    document.addEventListener('focusout', check);
+    return () => {
+      vv?.removeEventListener('resize', check);
+      window.removeEventListener('resize', check);
+      window.removeEventListener('orientationchange', onOrientation);
+      window.removeEventListener('pagehide', flushStorage);
+      document.removeEventListener('visibilitychange', onHide);
+      document.removeEventListener('focusout', check);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const savedPass = localStorage.getItem(AUTH_KEY);
@@ -214,11 +276,11 @@ export default function ApkBuilderApp() {
 
   const saveProjectsToStorage = (updated: ApkProject[]) => {
     setProjects(updated);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    } catch {
-      showToast('Warning: Local storage quota exceeded');
-    }
+    pendingProjects.current = updated;
+    setSaveState('saving');
+    if (storageTimer.current) clearTimeout(storageTimer.current);
+    // Writing a large JSON (icons/assets) on every keystroke makes typing laggy on phones
+    storageTimer.current = setTimeout(flushStorage, 500);
   };
 
   const updateCurrentProject = (updater: (proj: ApkProject) => ApkProject) => {
@@ -268,13 +330,13 @@ export default function ApkBuilderApp() {
       const escapedPath = file.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       if (file.path.endsWith('.css')) {
         const linkRegex = new RegExp(`<link[^>]+href=["'](?:\\.\\/)?${escapedPath}["'][^>]*>`, 'gi');
-        html = html.replace(linkRegex, `<style>\n${file.content}\n</style>`);
+        html = html.replace(linkRegex, () => `<style>\n${file.content}\n</style>`);
       } else if (file.path.endsWith('.js')) {
         const scriptRegex = new RegExp(`<script[^>]+src=["'](?:\\.\\/)?${escapedPath}["'][^>]*><\\/script>`, 'gi');
-        html = html.replace(scriptRegex, `<script>\n${file.content}\n<\/script>`);
+        html = html.replace(scriptRegex, () => `<script>\n${file.content}\n<\/script>`);
       } else if (file.isBinary) {
         const attrRegex = new RegExp(`(["'])(?:\\.\\/)?${escapedPath}\\1`, 'gi');
-        html = html.replace(attrRegex, `"${file.content}"`);
+        html = html.replace(attrRegex, () => `"${file.content}"`);
       }
     });
 
@@ -283,7 +345,9 @@ export default function ApkBuilderApp() {
         window.parent.postMessage({ type: 'PREVIEW_ERROR', message: msg + ' (Line ' + line + ')' }, '*');
       };
     <\/script>`;
-    html = html.replace('<head>', `<head>\n${errorTrap}`);
+    html = /<head[^>]*>/i.test(html)
+      ? html.replace(/<head[^>]*>/i, (m) => `${m}\n${errorTrap}`)
+      : errorTrap + html;
     setPreviewSrcDoc(html);
   };
 
@@ -482,6 +546,11 @@ export default function ApkBuilderApp() {
       showToast('Fix invalid Package ID before building');
       return;
     }
+    if (!project.config.appName.trim()) {
+      setActiveTab('settings');
+      showToast('Enter an app name before building');
+      return;
+    }
     const fmt: OutputFormat = project.config.outputFormat === 'aab' ? 'aab' : 'apk';
     if (fmt === 'aab' && project.config.buildType !== 'release') {
       setActiveTab('settings');
@@ -633,29 +702,55 @@ export default function ApkBuilderApp() {
     startBuild({ ...proj, config: { ...proj.config, buildType: meta.buildType, outputFormat: meta.outputFormat } });
   };
 
+  const handleDeleteProject = () => {
+    if (!currentProject) return;
+    if (projects.length <= 1) {
+      showToast("You can't delete your only project");
+      return;
+    }
+    if (!confirm(`Delete "${currentProject.config.appName || 'this project'}"? This cannot be undone.`)) return;
+    const remaining = projects.filter((p) => p.id !== currentProject.id);
+    saveProjectsToStorage(remaining);
+    setActiveProjectId(remaining[0].id);
+    setActiveFilePath(remaining[0].files[0]?.path || 'index.html');
+    setActiveTab('editor');
+    showToast('Project deleted');
+  };
+
+  const handleLock = () => {
+    flushStorage();
+    localStorage.removeItem(AUTH_KEY);
+    setPassword('');
+    setAuthInput('');
+    setIsUnlocked(false);
+  };
+
   if (!isUnlocked) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-5 bg-zinc-950">
-        <form onSubmit={handleUnlock} className="w-full max-w-sm bg-zinc-900 border border-zinc-800 rounded-2xl p-6 space-y-4">
-          <div className="w-12 h-12 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
-            <Lock className="w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold">PocketAPK Builder</h1>
-            <p className="text-sm text-zinc-400 mt-1">Enter your personal access password to unlock.</p>
-          </div>
-          <input
-            type="password"
-            value={authInput}
-            onChange={(e) => setAuthInput(e.target.value)}
-            placeholder="APP_ACCESS_PASSWORD"
-            className="w-full px-4 py-3 rounded-xl bg-zinc-950 border border-zinc-800 focus:border-emerald-500 outline-none text-base"
-            required
-          />
-          <button type="submit" className="w-full py-3.5 rounded-xl bg-emerald-500 text-zinc-950 font-semibold text-base">
-            Unlock Builder
-          </button>
-        </form>
+      <div className="h-full overflow-y-auto bg-zinc-950">
+        <div className="relative flex min-h-full items-center justify-center p-5">
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(60%_100%_at_50%_0%,rgba(16,185,129,0.18),transparent)]" />
+          <form onSubmit={handleUnlock} className="card relative w-full max-w-sm space-y-5 p-6">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-emerald-600 text-zinc-950 shadow-[0_10px_30px_-10px_rgba(16,185,129,0.8)]">
+              <Lock className="h-6 w-6" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold tracking-tight">PocketAPK Builder</h1>
+              <p className="mt-1 text-sm text-zinc-400">Enter your personal access password to unlock.</p>
+            </div>
+            <input
+              type="password"
+              value={authInput}
+              onChange={(e) => setAuthInput(e.target.value)}
+              placeholder="APP_ACCESS_PASSWORD"
+              className="input !py-3 !text-base"
+              required
+            />
+            <button type="submit" className="btn btn-primary btn-md w-full !py-3.5 !text-base">
+              Unlock Builder
+            </button>
+          </form>
+        </div>
       </div>
     );
   }
@@ -673,91 +768,108 @@ export default function ApkBuilderApp() {
   const isBuilding = isTriggering || buildStatus?.status === 'in_progress' || buildStatus?.status === 'queued';
 
   return (
-    <div className="flex flex-col h-dvh max-h-dvh overflow-hidden bg-zinc-950">
-      <header className="flex items-center justify-between px-4 py-3 bg-zinc-900 border-b border-zinc-800 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <select
-            value={currentProject.id}
-            onChange={(e) => {
-              const p = projects.find((x) => x.id === e.target.value);
-              if (p) {
-                setActiveProjectId(p.id);
-                setActiveFilePath(p.files[0]?.path || 'index.html');
-              }
-            }}
-            className="bg-zinc-800 text-zinc-100 text-sm font-semibold px-3 py-1.5 rounded-lg border border-zinc-700 truncate max-w-[180px]"
-          >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.config.appName}</option>
-            ))}
-          </select>
-          <button
-            onClick={() => {
-              setNewProjectName('New Android App');
-              setNewProjectTemplate('counter');
-              setShowNewProject(true);
-            }}
-            aria-label="New project"
-            className="p-2 rounded-lg bg-zinc-800 text-zinc-300"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
-        </div>
+    <div className="flex h-full flex-col overflow-hidden bg-zinc-950">
+      <header className="shrink-0 border-b border-white/[0.06] bg-zinc-950/85 pt-safe backdrop-blur-xl">
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 text-zinc-950 shadow-[0_8px_20px_-8px_rgba(16,185,129,0.8)]">
+              <Hammer className="h-5 w-5" />
+            </div>
+            <div className="relative min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-500">PocketAPK</div>
+              <select
+                aria-label="Project"
+                value={currentProject.id}
+                onChange={(e) => {
+                  const p = projects.find((x) => x.id === e.target.value);
+                  if (p) {
+                    setActiveProjectId(p.id);
+                    setActiveFilePath(p.files[0]?.path || 'index.html');
+                  }
+                }}
+                className="max-w-[150px] appearance-none truncate bg-transparent pr-5 text-[15px] font-semibold leading-tight text-zinc-100 outline-none"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>{p.config.appName.trim() || 'Untitled app'}</option>
+                ))}
+              </select>
+              <ChevronDown className="pointer-events-none absolute bottom-1 right-0 h-4 w-4 text-zinc-500" />
+            </div>
+          </div>
 
-        <button onClick={() => showToast('Project saved locally')} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-xs font-semibold">
-          <Save className="w-3.5 h-3.5" /> Saved
-        </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              onClick={() => {
+                setNewProjectName('New Android App');
+                setNewProjectTemplate('counter');
+                setShowNewProject(true);
+              }}
+              aria-label="New project"
+              className="btn btn-secondary btn-icon"
+            >
+              <Plus className="h-4 w-4" />
+            </button>
+            <button
+              onClick={() => { flushStorage(); showToast('Project saved on this device'); }}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${saveState === 'saved' ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/25 bg-amber-500/10 text-amber-300'}`}
+            >
+              {saveState === 'saved' ? <Save className="h-3.5 w-3.5" /> : <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {saveState === 'saved' ? 'Saved' : 'Saving'}
+            </button>
+          </div>
+        </div>
       </header>
 
       {toast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 bg-zinc-800 border border-zinc-700 text-zinc-100 text-xs font-medium px-4 py-2.5 rounded-full shadow-xl">
+        <div className="pointer-events-none fixed left-1/2 top-20 z-[60] -translate-x-1/2 rounded-full border border-white/10 bg-zinc-800/95 px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-2xl backdrop-blur">
           {toast}
         </div>
       )}
 
       {showNewProject && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center" onClick={() => setShowNewProject(false)}>
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center" onClick={() => setShowNewProject(false)}>
           <div
-            className="w-full max-w-md max-h-[85dvh] overflow-y-auto bg-zinc-900 border border-zinc-800 rounded-t-3xl sm:rounded-3xl p-5 space-y-4"
+            className="max-h-[88%] w-full max-w-md space-y-5 overflow-y-auto rounded-t-[28px] border border-white/[0.08] bg-zinc-900 p-5 pb-8 shadow-2xl sm:rounded-[28px]"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="mx-auto -mt-1 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold">New Project</h2>
-              <button onClick={() => setShowNewProject(false)} aria-label="Close" className="p-2 rounded-lg bg-zinc-800 text-zinc-400">
-                <X className="w-4 h-4" />
+              <h2 className="text-lg font-bold tracking-tight">New project</h2>
+              <button onClick={() => setShowNewProject(false)} aria-label="Close" className="btn btn-secondary btn-icon">
+                <X className="h-4 w-4" />
               </button>
             </div>
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">App Name</label>
+              <label className="field-label">App name</label>
               <input
                 type="text"
                 value={newProjectName}
                 maxLength={50}
                 onChange={(e) => setNewProjectName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-base outline-none focus:border-emerald-500"
+                className="input !text-base"
               />
             </div>
             <div>
-              <div className="text-xs text-zinc-400 mb-2">Template</div>
+              <div className="field-label">Template</div>
               <div className="space-y-2">
                 {TEMPLATES.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => setNewProjectTemplate(t.id)}
-                    className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left ${newProjectTemplate === t.id ? 'bg-emerald-500/10 border-emerald-500' : 'bg-zinc-950 border-zinc-800'}`}
+                    className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${newProjectTemplate === t.id ? 'seg-on' : 'seg-off'}`}
                   >
-                    <span className="text-2xl">{t.emoji}</span>
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-800/80 text-2xl">{t.emoji}</span>
                     <span className="min-w-0">
-                      <span className="block text-sm font-semibold">{t.name}</span>
+                      <span className="block text-sm font-semibold text-zinc-100">{t.name}</span>
                       <span className="block text-xs text-zinc-400">{t.description}</span>
                     </span>
                   </button>
                 ))}
               </div>
             </div>
-            <button onClick={createProject} className="w-full py-3.5 rounded-xl bg-emerald-500 text-zinc-950 font-bold text-base">
-              Create Project
+            <button onClick={createProject} className="btn btn-primary btn-lg w-full">
+              Create project
             </button>
           </div>
         </div>
@@ -766,12 +878,12 @@ export default function ApkBuilderApp() {
       <main className="flex-1 overflow-y-auto">
         {activeTab === 'editor' && (
           <div className="flex flex-col h-full">
-            <div className="flex items-center gap-1.5 px-3 py-2 bg-zinc-900/60 border-b border-zinc-800 overflow-x-auto shrink-0">
+            <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] bg-zinc-950 px-3 py-2">
               {currentProject.files.filter((f) => !f.isBinary).map((f) => (
                 <button
                   key={f.path}
                   onClick={() => setActiveFilePath(f.path)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-mono whitespace-nowrap ${activeFilePath === f.path ? 'bg-emerald-500 text-zinc-950 font-bold' : 'bg-zinc-800 text-zinc-300'}`}
+                  className={`whitespace-nowrap rounded-lg px-3 py-1.5 font-mono text-xs transition ${activeFilePath === f.path ? 'bg-emerald-500/15 font-semibold text-emerald-300 ring-1 ring-emerald-500/30' : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200'}`}
                 >
                   {f.path}
                 </button>
@@ -803,24 +915,24 @@ export default function ApkBuilderApp() {
         {activeTab === 'files' && (
           <div className="p-4 space-y-4">
             <div className="grid grid-cols-2 gap-2">
-              <button onClick={handleCreateFile} className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium">
+              <button onClick={handleCreateFile} className="card flex flex-col items-center justify-center gap-2 !p-4 text-xs font-medium text-zinc-200 transition active:scale-[0.98] hover:border-white/15">
                 <Plus className="w-5 h-5 text-emerald-400" /> New File
               </button>
-              <button onClick={() => fileUploadRef.current?.click()} className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium">
+              <button onClick={() => fileUploadRef.current?.click()} className="card flex flex-col items-center justify-center gap-2 !p-4 text-xs font-medium text-zinc-200 transition active:scale-[0.98] hover:border-white/15">
                 <Upload className="w-5 h-5 text-sky-400" /> Upload Asset
               </button>
-              <button onClick={() => zipUploadRef.current?.click()} className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium">
+              <button onClick={() => zipUploadRef.current?.click()} className="card flex flex-col items-center justify-center gap-2 !p-4 text-xs font-medium text-zinc-200 transition active:scale-[0.98] hover:border-white/15">
                 <FileArchive className="w-5 h-5 text-amber-400" /> Import ZIP
               </button>
-              <button onClick={handleExportProject} className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium">
+              <button onClick={handleExportProject} className="card flex flex-col items-center justify-center gap-2 !p-4 text-xs font-medium text-zinc-200 transition active:scale-[0.98] hover:border-white/15">
                 <PackageOpen className="w-5 h-5 text-emerald-400" /> Export Project ZIP
               </button>
             </div>
             <input ref={fileUploadRef} type="file" multiple className="hidden" onChange={handleAssetUpload} />
             <input ref={zipUploadRef} type="file" accept=".zip" className="hidden" onChange={handleZipImport} />
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
+            <div className="card divide-y divide-white/[0.06] !p-0 overflow-hidden">
               {currentProject.files.map((file) => (
-                <div key={file.path} className="flex items-center justify-between px-4 py-3">
+                <div key={file.path} className="flex items-center justify-between px-4 py-3 transition hover:bg-white/[0.02]">
                   <button
                     onClick={() => { setActiveFilePath(file.path); if (!file.isBinary) setActiveTab('editor'); }}
                     className="flex items-center gap-3 min-w-0 text-left flex-1"
@@ -831,10 +943,11 @@ export default function ApkBuilderApp() {
                   {file.path !== 'index.html' && (
                     <button
                       onClick={() => {
+                        if (!confirm(`Delete ${file.path}?`)) return;
                         updateCurrentProject((p) => ({ ...p, files: p.files.filter((f) => f.path !== file.path) }));
                         if (activeFilePath === file.path) setActiveFilePath('index.html');
                       }}
-                      className="p-2 text-zinc-500 hover:text-rose-400"
+                      aria-label="Delete file" className="btn btn-ghost btn-icon !h-8 !w-8 hover:!text-rose-400"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -847,19 +960,19 @@ export default function ApkBuilderApp() {
 
         {activeTab === 'preview' && (
           <div className={previewFullScreen ? 'fixed inset-0 z-50 bg-zinc-950 flex flex-col' : 'flex flex-col h-full'}>
-            <div className="flex items-center justify-between px-4 py-2.5 bg-zinc-900 border-b border-zinc-800">
-              <span className="text-xs font-semibold text-zinc-400">Sandboxed Mobile Preview</span>
+            <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-zinc-950 px-4 py-2.5">
+              <span className="section-title"><Smartphone className="h-3.5 w-3.5" /> Live preview</span>
               <div className="flex items-center gap-2">
-                <button onClick={buildLivePreview} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-zinc-800 text-xs font-medium">
+                <button onClick={buildLivePreview} className="btn btn-secondary btn-sm">
                   <RefreshCw className="w-3.5 h-3.5" /> Reload
                 </button>
-                <button onClick={() => setPreviewFullScreen(!previewFullScreen)} className="p-1.5 rounded-lg bg-zinc-800 text-zinc-300">
+                <button onClick={() => setPreviewFullScreen(!previewFullScreen)} aria-label="Toggle fullscreen preview" className="btn btn-secondary btn-sm !px-2">
                   {previewFullScreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
                 </button>
               </div>
             </div>
             {previewErrors.length > 0 && (
-              <div className="bg-rose-950/90 border-b border-rose-800 px-4 py-2 text-xs font-mono text-rose-200">
+              <div className="shrink-0 border-b border-rose-900/60 bg-rose-950/80 px-4 py-2 font-mono text-xs text-rose-200">
                 {previewErrors.map((err, i) => <div key={i}>Runtime Error: {err}</div>)}
               </div>
             )}
@@ -869,89 +982,89 @@ export default function ApkBuilderApp() {
 
         {activeTab === 'settings' && (
           <div className="p-4 space-y-4 pb-10">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Android App Metadata</h2>
+            <div className="card space-y-4">
+              <h2 className="section-title"><Info className="h-3.5 w-3.5" /> Android App Metadata</h2>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Application Name</label>
+                <label className="field-label">Application Name</label>
                 <input
                   type="text"
                   value={cfg.appName}
                   onChange={(e) => setConfig({ appName: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm"
+                  className="input"
                 />
               </div>
               <div>
-                <label className="block text-xs text-zinc-400 mb-1">Package ID</label>
+                <label className="field-label">Package ID</label>
                 <input
                   type="text"
                   value={cfg.packageId}
                   onChange={(e) => setConfig({ packageId: e.target.value.toLowerCase() })}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 font-mono text-sm"
+                  className="input font-mono"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Version Name</label>
+                  <label className="field-label">Version Name</label>
                   <input
                     type="text"
                     value={cfg.versionName}
                     onChange={(e) => setConfig({ versionName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm"
+                    className="input"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Version Code</label>
+                  <label className="field-label">Version Code</label>
                   <input
                     type="number"
                     min={1}
                     value={cfg.versionCode}
                     onChange={(e) => setConfig({ versionCode: parseInt(e.target.value, 10) || 1 })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-sm"
+                    className="input"
                   />
                 </div>
               </div>
-              <label className="flex items-center justify-between pt-2 border-t border-zinc-800">
+              <label className="flex items-center justify-between gap-4 border-t border-white/[0.06] pt-4">
                 <div>
-                  <div className="text-sm font-medium">Internet Access Permission</div>
-                  <div className="text-xs text-zinc-400">Allow network requests</div>
+                  <div className="text-sm font-medium text-zinc-100">Internet Access Permission</div>
+                  <div className="text-xs text-zinc-500">Allow network requests</div>
                 </div>
                 <input
                   type="checkbox"
                   checked={cfg.internetPermission}
                   onChange={(e) => setConfig({ internetPermission: e.target.checked })}
-                  className="w-5 h-5 accent-emerald-500"
+                  className="switch"
                 />
               </label>
             </div>
 
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Build Output</h2>
+            <div className="card space-y-4">
+              <h2 className="section-title"><Layers className="h-3.5 w-3.5" /> Build Output</h2>
               <div>
-                <div className="text-xs text-zinc-400 mb-2">Build Type</div>
+                <div className="field-label">Build Type</div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setConfig({ buildType: 'debug', outputFormat: 'apk' })}
-                    className={`p-3 rounded-xl border text-left ${cfg.buildType === 'debug' ? 'bg-emerald-500/10 border-emerald-500 text-emerald-300' : 'bg-zinc-950 border-zinc-800 text-zinc-400'}`}
+                    className={`rounded-xl border p-3 text-left transition ${cfg.buildType === 'debug' ? 'seg-on' : 'seg-off'}`}
                   >
                     <div className="text-xs font-bold">Debug APK</div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfig({ buildType: 'release' })}
-                    className={`p-3 rounded-xl border text-left ${cfg.buildType === 'release' ? 'bg-emerald-500/10 border-emerald-500 text-emerald-300' : 'bg-zinc-950 border-zinc-800 text-zinc-400'}`}
+                    className={`rounded-xl border p-3 text-left transition ${cfg.buildType === 'release' ? 'seg-on' : 'seg-off'}`}
                   >
                     <div className="text-xs font-bold">Signed Release</div>
                   </button>
                 </div>
               </div>
               <div>
-                <div className="text-xs text-zinc-400 mb-2">File Format</div>
+                <div className="field-label">File Format</div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setConfig({ outputFormat: 'apk' })}
-                    className={`p-3 rounded-xl border text-left ${outputFormat === 'apk' ? 'bg-emerald-500/10 border-emerald-500 text-emerald-300' : 'bg-zinc-950 border-zinc-800 text-zinc-400'}`}
+                    className={`rounded-xl border p-3 text-left transition ${outputFormat === 'apk' ? 'seg-on' : 'seg-off'}`}
                   >
                     <div className="text-xs font-bold">APK</div>
                     <div className="text-[11px] opacity-70">Install directly</div>
@@ -959,7 +1072,7 @@ export default function ApkBuilderApp() {
                   <button
                     type="button"
                     onClick={() => setConfig({ outputFormat: 'aab', buildType: 'release' })}
-                    className={`p-3 rounded-xl border text-left ${outputFormat === 'aab' ? 'bg-emerald-500/10 border-emerald-500 text-emerald-300' : 'bg-zinc-950 border-zinc-800 text-zinc-400'}`}
+                    className={`rounded-xl border p-3 text-left transition ${outputFormat === 'aab' ? 'seg-on' : 'seg-off'}`}
                   >
                     <div className="text-xs font-bold">AAB</div>
                     <div className="text-[11px] opacity-70">For Play Store (signed)</div>
@@ -971,14 +1084,14 @@ export default function ApkBuilderApp() {
               </div>
             </div>
 
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Icon</h2>
+            <div className="card space-y-4">
+              <h2 className="section-title"><Palette className="h-3.5 w-3.5" /> Icon</h2>
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-sm font-medium">Launcher Icon</div>
-                  <div className="text-xs text-zinc-400">PNG (512x512 recommended)</div>
+                  <div className="text-sm font-medium text-zinc-100">Launcher Icon</div>
+                  <div className="text-xs text-zinc-500">PNG (512x512 recommended)</div>
                 </div>
-                <button onClick={() => iconUploadRef.current?.click()} className="px-3.5 py-2 rounded-xl bg-zinc-800 text-xs font-semibold">Choose PNG</button>
+                <button onClick={() => iconUploadRef.current?.click()} className="btn btn-secondary btn-sm">Choose PNG</button>
                 <input ref={iconUploadRef} type="file" accept="image/png" className="hidden" onChange={handleIconUpload} />
               </div>
               <div>
@@ -993,7 +1106,7 @@ export default function ApkBuilderApp() {
                   step={1}
                   value={iconScale}
                   onChange={(e) => setConfig({ iconScale: parseInt(e.target.value, 10) })}
-                  className="w-full accent-emerald-500"
+                  className="range"
                 />
                 <div className="flex justify-between text-[10px] text-zinc-500">
                   <span>Smaller</span>
@@ -1032,18 +1145,18 @@ export default function ApkBuilderApp() {
               )}
             </div>
 
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Splash Screen</h2>
+            <div className="card space-y-4">
+              <h2 className="section-title"><Smartphone className="h-3.5 w-3.5" /> Splash Screen</h2>
               <label className="flex items-center justify-between">
                 <div>
-                  <div className="text-sm font-medium">Show splash screen</div>
-                  <div className="text-xs text-zinc-400">Colour + logo while the app opens</div>
+                  <div className="text-sm font-medium text-zinc-100">Show splash screen</div>
+                  <div className="text-xs text-zinc-500">Colour + logo while the app opens</div>
                 </div>
                 <input
                   type="checkbox"
                   checked={splashEnabled}
                   onChange={(e) => setConfig({ splashEnabled: e.target.checked })}
-                  className="w-5 h-5 accent-emerald-500"
+                  className="switch"
                 />
               </label>
               {splashEnabled && (
@@ -1082,7 +1195,7 @@ export default function ApkBuilderApp() {
                       step={100}
                       value={splashDuration}
                       onChange={(e) => setConfig({ splashDuration: parseInt(e.target.value, 10) })}
-                      className="w-full accent-emerald-500"
+                      className="range"
                     />
                   </div>
                   <div
@@ -1100,44 +1213,44 @@ export default function ApkBuilderApp() {
               )}
             </div>
 
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Screen</h2>
+            <div className="card space-y-4">
+              <h2 className="section-title"><Smartphone className="h-3.5 w-3.5" /> Screen</h2>
               <div>
-                <div className="text-xs text-zinc-400 mb-2">Orientation</div>
+                <div className="field-label">Orientation</div>
                 <div className="grid grid-cols-3 gap-2">
                   {(['auto', 'portrait', 'landscape'] as Orientation[]).map((o) => (
                     <button
                       key={o}
                       type="button"
                       onClick={() => setConfig({ orientation: o })}
-                      className={`py-2.5 rounded-xl border text-xs font-bold capitalize ${orientation === o ? 'bg-emerald-500/10 border-emerald-500 text-emerald-300' : 'bg-zinc-950 border-zinc-800 text-zinc-400'}`}
+                      className={`rounded-xl border py-2.5 text-xs font-semibold capitalize transition ${orientation === o ? 'seg-on' : 'seg-off'}`}
                     >
                       {o}
                     </button>
                   ))}
                 </div>
               </div>
-              <label className="flex items-center justify-between pt-2 border-t border-zinc-800">
+              <label className="flex items-center justify-between gap-4 border-t border-white/[0.06] pt-4">
                 <div>
-                  <div className="text-sm font-medium">Fullscreen</div>
-                  <div className="text-xs text-zinc-400">Hide the status bar</div>
+                  <div className="text-sm font-medium text-zinc-100">Fullscreen</div>
+                  <div className="text-xs text-zinc-500">Hide the status bar</div>
                 </div>
                 <input
                   type="checkbox"
                   checked={Boolean(cfg.fullscreen)}
                   onChange={(e) => setConfig({ fullscreen: e.target.checked })}
-                  className="w-5 h-5 accent-emerald-500"
+                  className="switch"
                 />
               </label>
             </div>
 
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-400">Extra Permissions</h2>
+            <div className="card space-y-3">
+              <h2 className="section-title"><ShieldCheck className="h-3.5 w-3.5" /> Extra Permissions</h2>
               {PERMISSION_OPTIONS.map((perm) => (
                 <label key={perm.id} className="flex items-center justify-between">
                   <div>
-                    <div className="text-sm font-medium">{perm.label}</div>
-                    <div className="text-xs text-zinc-400">{perm.hint}</div>
+                    <div className="text-sm font-medium text-zinc-100">{perm.label}</div>
+                    <div className="text-xs text-zinc-500">{perm.hint}</div>
                   </div>
                   <input
                     type="checkbox"
@@ -1149,30 +1262,43 @@ export default function ApkBuilderApp() {
                           : permissions.filter((x) => x !== perm.id),
                       })
                     }
-                    className="w-5 h-5 accent-emerald-500"
+                    className="switch"
                   />
                 </label>
               ))}
+            </div>
+
+            <div className="card space-y-3">
+              <h2 className="section-title"><Wrench className="h-3.5 w-3.5" /> Project &amp; session</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={handleLock} className="btn btn-secondary btn-md">
+                  <LogOut className="h-4 w-4" /> Lock app
+                </button>
+                <button type="button" onClick={handleDeleteProject} className="btn btn-danger btn-md">
+                  <Trash2 className="h-4 w-4" /> Delete project
+                </button>
+              </div>
+              <p className="hint">Projects are stored on this device only. Use Files → Export Project ZIP to keep a backup.</p>
             </div>
           </div>
         )}
 
         {activeTab === 'build' && (
           <div className="p-4 space-y-4">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
+            <div className="card space-y-4">
               <div>
                 <h2 className="text-base font-bold">{cfg.appName}</h2>
                 <p className="text-xs font-mono text-zinc-400">{cfg.packageId}</p>
                 <div className="flex flex-wrap gap-1.5 mt-2">
-                  <span className="px-2 py-0.5 rounded-md bg-zinc-800 text-[11px] text-zinc-300">v{cfg.versionName} ({cfg.versionCode})</span>
-                  <span className="px-2 py-0.5 rounded-md bg-zinc-800 text-[11px] text-zinc-300">{cfg.buildType === 'release' ? 'Signed Release' : 'Debug'}</span>
-                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-[11px] text-emerald-300 uppercase">{outputFormat}</span>
+                  <span className="chip">v{cfg.versionName} ({cfg.versionCode})</span>
+                  <span className="chip">{cfg.buildType === 'release' ? 'Signed Release' : 'Debug'}</span>
+                  <span className="chip chip-accent uppercase">{outputFormat}</span>
                 </div>
               </div>
               <button
                 onClick={handleStartBuild}
                 disabled={isBuilding}
-                className="w-full py-4 rounded-xl bg-emerald-500 disabled:bg-zinc-800 text-zinc-950 font-bold text-base flex items-center justify-center gap-2"
+                className="btn btn-primary btn-lg w-full"
               >
                 {isBuilding ? (
                   <><Loader2 className="w-5 h-5 animate-spin" /> Compiling in Cloud...</>
@@ -1184,16 +1310,16 @@ export default function ApkBuilderApp() {
             </div>
 
             {buildStatus && (
-              <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-4">
+              <div className="card space-y-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase text-zinc-400">Cloud Build Pipeline</span>
+                  <span className="section-title"><Wrench className="h-3.5 w-3.5" /> Cloud build pipeline</span>
                   {buildStatus.htmlUrl && (
                     <a href={buildStatus.htmlUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-emerald-400">
                       Raw Logs <ExternalLink className="w-3 h-3" />
                     </a>
                   )}
                 </div>
-                <div className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 text-sm font-medium text-emerald-400">
+                <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] p-3 text-sm font-medium text-emerald-300">
                   {buildStatus.currentStage}
                 </div>
                 {buildStatus.steps.map((step, idx) => (
@@ -1227,7 +1353,7 @@ export default function ApkBuilderApp() {
                                 showToast('Copy failed');
                               }
                             }}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 text-xs text-zinc-200"
+                            className="btn btn-secondary btn-sm"
                           >
                             <Copy className="w-3 h-3" /> Copy
                           </button>
@@ -1245,7 +1371,7 @@ export default function ApkBuilderApp() {
                     <button
                       onClick={handleDownloadApk}
                       disabled={downloadingId === buildStatus.artifactId}
-                      className="w-full py-4 rounded-xl bg-sky-500 text-zinc-950 font-bold text-base flex items-center justify-center gap-2"
+                      className="btn btn-sky btn-lg w-full"
                     >
                       {downloadingId === buildStatus.artifactId ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
                       {buildStatus.outputKind === 'aab' ? 'Download AAB (Play Store)' : 'Download Installable APK'}
@@ -1271,16 +1397,16 @@ export default function ApkBuilderApp() {
               </div>
             )}
 
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+            <div className="card space-y-3">
               <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-bold uppercase text-zinc-400">
-                  <HistoryIcon className="w-3.5 h-3.5" /> Build History
+                <span className="section-title">
+                  <HistoryIcon className="h-3.5 w-3.5" /> Build history
                 </span>
                 <button
                   type="button"
                   onClick={loadHistory}
                   disabled={historyLoading}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-zinc-800 text-xs text-zinc-200"
+                  className="btn btn-secondary btn-sm"
                 >
                   <RefreshCw className={`w-3 h-3 ${historyLoading ? 'animate-spin' : ''}`} /> Refresh
                 </button>
@@ -1296,7 +1422,7 @@ export default function ApkBuilderApp() {
                 const kind: OutputFormat = it.outputKind || meta?.outputFormat || 'apk';
                 const title = meta ? `${meta.appName} v${meta.versionName}` : `Build ${it.buildId ? it.buildId.slice(-5) : it.runId}`;
                 return (
-                  <div key={it.runId} className="p-3 rounded-xl bg-zinc-950 border border-zinc-800 space-y-2">
+                  <div key={it.runId} className="space-y-2.5 rounded-xl border border-white/[0.06] bg-zinc-950/70 p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="text-sm font-semibold truncate">{title}</div>
@@ -1315,7 +1441,7 @@ export default function ApkBuilderApp() {
                           type="button"
                           onClick={() => downloadArtifact(it.artifactId as number, meta ? `${meta.appName}-v${meta.versionName}` : `build-${it.buildId || it.runId}`, kind)}
                           disabled={downloadingId === it.artifactId}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-500 text-zinc-950 text-xs font-bold"
+                          className="btn btn-sky btn-sm"
                         >
                           {downloadingId === it.artifactId ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />} Download
                         </button>
@@ -1326,7 +1452,7 @@ export default function ApkBuilderApp() {
                           type="button"
                           onClick={() => handleRebuild(meta)}
                           disabled={isBuilding}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-zinc-800 text-zinc-200 text-xs font-semibold disabled:opacity-40"
+                          className="btn btn-secondary btn-sm"
                         >
                           <RefreshCw className="w-3 h-3" /> Rebuild
                         </button>
@@ -1343,24 +1469,28 @@ export default function ApkBuilderApp() {
         )}
       </main>
 
-      <nav className="grid grid-cols-5 bg-zinc-900 border-t border-zinc-800 shrink-0 pb-safe">
-        {[
-          { id: 'editor', label: 'Code', icon: Code2 },
-          { id: 'files', label: 'Files', icon: FolderOpen },
-          { id: 'preview', label: 'Preview', icon: Play },
-          { id: 'settings', label: 'Config', icon: Settings },
-          { id: 'build', label: 'Build', icon: Hammer },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button key={tab.id} onClick={() => setActiveTab(tab.id as TabId)} className={`flex flex-col items-center justify-center py-2.5 gap-1 ${active ? 'text-emerald-400' : 'text-zinc-500'}`}>
-              <Icon className="w-5 h-5" />
-              <span className="text-[11px] font-medium">{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {!keyboardOpen && (
+        <nav className="grid shrink-0 grid-cols-5 border-t border-white/[0.06] bg-zinc-950/90 pb-safe backdrop-blur-xl">
+          {[
+            { id: 'editor', label: 'Code', icon: Code2 },
+            { id: 'files', label: 'Files', icon: FolderOpen },
+            { id: 'preview', label: 'Preview', icon: Play },
+            { id: 'settings', label: 'Config', icon: Settings },
+            { id: 'build', label: 'Build', icon: Hammer },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button key={tab.id} onClick={() => setActiveTab(tab.id as TabId)} data-active={active} className="tab-btn">
+                <span className="tab-pill">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </div>
   );
 }
