@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#f8fafd" id="metaThemeColor" />
+  <title>Calculator</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="light-theme">
+  <div class="app-shell">
+    <!-- Top App Bar -->
+    <header class="top-bar">
+      <div class="brand-badge">
+        <span class="angle-pill" id="angleModeBtn" title="Toggle RAD / DEG">DEG</span>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="historyBtn" aria-label="Calculation History" title="History">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+            <path d="M12 7v5l4 2"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="themeBtn" aria-label="Switch Theme" title="Toggle Light/Dark Mode">
+          <svg id="themeIconSun" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg id="themeIconMoon" class="hidden" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Display Card -->
+    <section class="display-card" id="displayCard">
+      <div class="expression-wrap" id="exprScroll">
+        <div class="expression" id="expression"></div>
+      </div>
+      <div class="preview-wrap">
+        <div class="preview" id="preview"></div>
+      </div>
+      <div class="drag-handle-bar">
+        <span class="drag-pill"></span>
+      </div>
+    </section>
+
+    <!-- Collapsible Scientific Bar -->
+    <section class="sci-drawer" id="sciDrawer">
+      <div class="sci-grid">
+        <button class="sci-btn" data-action="func" data-val="sin(">sin</button>
+        <button class="sci-btn" data-action="func" data-val="cos(">cos</button>
+        <button class="sci-btn" data-action="func" data-val="tan(">tan</button>
+        <button class="sci-btn" data-action="const" data-val="π">π</button>
+        <button class="sci-btn" data-action="const" data-val="e">e</button>
+
+        <button class="sci-btn" data-action="func" data-val="ln(">ln</button>
+        <button class="sci-btn" data-action="func" data-val="log(">log</button>
+        <button class="sci-btn" data-action="func" data-val="√(">√</button>
+        <button class="sci-btn" data-action="op" data-val="^">xʸ</button>
+        <button class="sci-btn" data-action="postfix" data-val="!">x!</button>
+      </div>
+      <button class="sci-toggle" id="sciToggleBtn" aria-label="Toggle Scientific Panel">
+        <svg id="sciChevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </button>
+    </section>
+
+    <!-- Main Keypad -->
+    <main class="keypad" id="keypad">
+      <button class="key key-ac" data-action="clear">AC</button>
+      <button class="key key-op" data-action="paren">( )</button>
+      <button class="key key-op" data-action="percent">%</button>
+      <button class="key key-op" data-action="op" data-val="÷">÷</button>
+
+      <button class="key key-num" data-action="num" data-val="7">7</button>
+      <button class="key key-num" data-action="num" data-val="8">8</button>
+      <button class="key key-num" data-action="num" data-val="9">9</button>
+      <button class="key key-op" data-action="op" data-val="×">×</button>
+
+      <button class="key key-num" data-action="num" data-val="4">4</button>
+      <button class="key key-num" data-action="num" data-val="5">5</button>
+      <button class="key key-num" data-action="num" data-val="6">6</button>
+      <button class="key key-op" data-action="op" data-val="−">−</button>
+
+      <button class="key key-num" data-action="num" data-val="1">1</button>
+      <button class="key key-num" data-action="num" data-val="2">2</button>
+      <button class="key key-num" data-action="num" data-val="3">3</button>
+      <button class="key key-op" data-action="op" data-val="+">+</button>
+
+      <button class="key key-num" data-action="num" data-val="0">0</button>
+      <button class="key key-num" data-action="dot">.</button>
+      <button class="key key-num" data-action="backspace" aria-label="Backspace">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/>
+          <line x1="18" y1="9" x2="12" y2="15"/>
+          <line x1="12" y1="9" x2="18" y2="15"/>
+        </svg>
+      </button>
+      <button class="key key-eq" data-action="equals">=</button>
+    </main>
+  </div>
+
+  <!-- History Bottom Sheet Modal -->
+  <div class="sheet-backdrop hidden" id="historyBackdrop"></div>
+  <aside class="history-sheet hidden" id="historySheet" aria-label="History">
+    <div class="sheet-header">
+      <div class="sheet-handle"></div>
+      <div class="sheet-title-row">
+        <h2>History</h2>
+        <button class="clear-history-btn" id="clearHistoryBtn">Clear</button>
+      </div>
+    </div>
+    <div class="history-list" id="historyList">
+      <div class="empty-history">No calculations yet</div>
+    </div>
+  </aside>
+
+  <!-- Toast Feedback -->
+  <div class="toast" id="toast">Copied to clipboard</div>
+
+  <script src="app.js"></script>
+</body>
+</html>
