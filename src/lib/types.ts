@@ -6,6 +6,7 @@ export interface ProjectFile {
 }
 
 export type OutputFormat = 'apk' | 'aab';
+export type SourceType = 'url' | 'code';
 export type Orientation = 'auto' | 'portrait' | 'landscape';
 
 export const PERMISSION_OPTIONS = [
@@ -40,6 +41,9 @@ export interface ProjectConfig {
   orientation?: Orientation;
   fullscreen?: boolean;
   permissions?: string[];
+  /** 'url' = the app is built from a website link only (no code). Missing/'code' = classic HTML/CSS/JS project. */
+  sourceType?: SourceType;
+  appUrl?: string;
 }
 
 export interface ApkProject {
@@ -117,4 +121,34 @@ export function clampInt(value: unknown, min: number, max: number, fallback: num
 
 export function isHexColor(v: unknown): v is string {
   return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
+}
+
+/** Adds https:// when the user typed a bare domain such as "example.com". */
+export function normalizeAppUrl(raw: unknown): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s) return '';
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s) ? s : `https://${s}`;
+}
+
+/** Validates a website link. Returns the clean absolute URL, or an error message. */
+export function resolveAppUrl(raw: unknown): { url?: string; error?: string } {
+  const s = normalizeAppUrl(raw);
+  if (!s) return { error: 'Enter your website link.' };
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return { error: 'This link is not valid.' };
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+    return { error: 'Link must start with https:// or http://' };
+  }
+  if (u.username || u.password) return { error: 'Remove the username/password from the link.' };
+  if (!u.hostname.includes('.')) return { error: 'Enter a public website address (e.g. https://example.com).' };
+  const href = u.href;
+  if (href.length > 2000) return { error: 'Link is too long.' };
+  if (!/^https?:\/\/[A-Za-z0-9\-._~:/?#@!&*+,;=%()]+$/.test(href)) {
+    return { error: 'Link contains unsupported characters.' };
+  }
+  return { url: href };
 }
