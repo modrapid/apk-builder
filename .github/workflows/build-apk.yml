@@ -33,13 +33,37 @@ jobs:
       - name: Validate Payload & Metadata
         id: meta
         run: |
-          if [ ! -f "workspace/config.json" ] || [ ! -d "workspace/www" ]; then
-            echo "::error::Invalid workspace structure. Missing config.json or www directory."
+          if [ ! -f "workspace/config.json" ]; then
+            echo "::error::Invalid workspace structure. Missing config.json."
             exit 1
           fi
-          if [ ! -f "workspace/www/index.html" ]; then
-            echo "::error::Missing required index.html entry point."
-            exit 1
+
+          SOURCE_TYPE=$(jq -r '.sourceType // "code"' workspace/config.json)
+          [[ "$SOURCE_TYPE" =~ ^(url|code)$ ]] || SOURCE_TYPE="code"
+
+          CLEARTEXT="false"
+          if [ "$SOURCE_TYPE" = "url" ]; then
+            # Link mode: validate the website link (read straight from config.json, never interpolated into shell)
+            python3 - <<'PY'
+          import json, re, sys
+          from urllib.parse import urlparse
+          cfg = json.load(open("workspace/config.json", encoding="utf-8"))
+          url = cfg.get("appUrl", "")
+          ok = isinstance(url, str) and len(url) <= 2000 and re.fullmatch(r"https?://[A-Za-z0-9\-._~:/?#@!&*+,;=%()]+", url)
+          host = urlparse(url).hostname if ok else None
+          if not ok or not host or "." not in host:
+            print("::error::Invalid or missing website link (appUrl) in config.json")
+            sys.exit(1)
+          print("Link mode: building app from", url)
+          PY
+            if jq -e '.appUrl | startswith("http://")' workspace/config.json > /dev/null; then
+              CLEARTEXT="true"
+            fi
+          else
+            if [ ! -d "workspace/www" ] || [ ! -f "workspace/www/index.html" ]; then
+              echo "::error::Missing workspace/www/index.html entry point."
+              exit 1
+            fi
           fi
 
           APP_ID=$(jq -r '.packageId' workspace/config.json)
@@ -80,6 +104,11 @@ jobs:
           [[ "$FULLSCREEN" =~ ^(true|false)$ ]] || FULLSCREEN="false"
           [[ "$PERMISSIONS" =~ ^[A-Z_,]*$ ]] || PERMISSIONS=""
 
+          # A link app cannot work offline-less
+          if [ "$SOURCE_TYPE" = "url" ]; then INTERNET_PERM="true"; fi
+
+          echo "source_type=$SOURCE_TYPE" >> $GITHUB_OUTPUT
+          echo "cleartext=$CLEARTEXT" >> $GITHUB_OUTPUT
           echo "output_format=$OUTPUT_FORMAT" >> $GITHUB_OUTPUT
           echo "icon_scale=$ICON_SCALE" >> $GITHUB_OUTPUT
           echo "splash_enabled=$SPLASH_ENABLED" >> $GITHUB_OUTPUT
@@ -143,6 +172,8 @@ jobs:
           echo "$SDK_DIR/build-tools/34.0.0" >> $GITHUB_PATH
 
       - name: Initialize Capacitor Android Project
+        env:
+          SOURCE_TYPE: ${{ steps.meta.outputs.source_type }}
         run: |
           mkdir -p build-env
           cd build-env
@@ -150,12 +181,46 @@ jobs:
           npm install --prefer-offline --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
           mkdir -p www
-          cp -r ../workspace/www/* www/
 
-          jq -n \
-            --arg appId "${{ steps.meta.outputs.app_id }}" \
-            --arg appName "${{ steps.meta.outputs.app_name }}" \
-            '{appId: $appId, appName: $appName, webDir: "www", bundledWebRuntime: false}' > capacitor.config.json
+          if [ "$SOURCE_TYPE" = "url" ]; then
+            # Link mode: the app simply loads the website link inside the native WebView
+            python3 - <<'PY'
+          import html, json
+          from urllib.parse import urlparse
+          meta = json.load(open("../workspace/config.json", encoding="utf-8"))
+          url = meta["appUrl"]
+          host = urlparse(url).hostname
+          cap = {
+              "appId": meta["packageId"],
+              "appName": meta["appName"],
+              "webDir": "www",
+              "bundledWebRuntime": False,
+              "server": {
+                  "url": url,
+                  "cleartext": url.startswith("http://"),
+                  "allowNavigation": [host, "*." + host],
+              },
+          }
+          json.dump(cap, open("capacitor.config.json", "w", encoding="utf-8"), indent=2)
+          page = (
+              '<!DOCTYPE html><html><head><meta charset="utf-8">'
+              '<meta name="viewport" content="width=device-width,initial-scale=1">'
+              '<title>' + html.escape(meta["appName"]) + '</title></head>'
+              '<body style="margin:0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh">'
+              '<p>Loading...</p>'
+              '<script>location.replace(' + json.dumps(url).replace("</", "<\\/") + ');</script>'
+              '</body></html>'
+          )
+          open("www/index.html", "w", encoding="utf-8").write(page)
+          PY
+          else
+            cp -r ../workspace/www/* www/
+
+            jq -n \
+              --arg appId "${{ steps.meta.outputs.app_id }}" \
+              --arg appName "${{ steps.meta.outputs.app_name }}" \
+              '{appId: $appId, appName: $appName, webDir: "www", bundledWebRuntime: false}' > capacitor.config.json
+          fi
 
           npx cap add android
 
@@ -279,6 +344,16 @@ jobs:
           else:
               print("::warning::No <body> tag in index.html; web splash skipped")
           PY
+          fi
+
+      - name: Allow HTTP Link (cleartext traffic)
+        if: steps.meta.outputs.cleartext == 'true'
+        run: |
+          cd build-env
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q 'usesCleartextTraffic' "$MANIFEST"; then
+            sed -i 's|<application|<application android:usesCleartextTraffic="true"|' "$MANIFEST"
+            echo "Cleartext (http) traffic enabled for this link"
           fi
 
       - name: Configure Android Manifest, Versioning & Icons
