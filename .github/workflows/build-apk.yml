@@ -47,6 +47,14 @@ jobs:
           VERSION_NAME=$(jq -r '.versionName' workspace/config.json)
           VERSION_CODE=$(jq -r '.versionCode' workspace/config.json)
           INTERNET_PERM=$(jq -r '.internetPermission' workspace/config.json)
+          OUTPUT_FORMAT=$(jq -r '.outputFormat // "apk"' workspace/config.json)
+          ICON_SCALE=$(jq -r '.iconScale // 69' workspace/config.json)
+          SPLASH_ENABLED=$(jq -r '.splashEnabled // false' workspace/config.json)
+          SPLASH_COLOR=$(jq -r '.splashColor // "#0f172a"' workspace/config.json)
+          SPLASH_DURATION=$(jq -r '.splashDuration // 1500' workspace/config.json)
+          ORIENTATION=$(jq -r '.orientation // "auto"' workspace/config.json)
+          FULLSCREEN=$(jq -r '.fullscreen // false' workspace/config.json)
+          PERMISSIONS=$(jq -r '(.permissions // []) | map(select(type == "string")) | join(",")' workspace/config.json)
 
           if [[ ! "$APP_ID" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]]; then
             echo "::error::Invalid Java Package ID format: $APP_ID"
@@ -57,6 +65,29 @@ jobs:
             echo "::error::Version code must be an integer."
             exit 1
           fi
+
+          # ---- validate optional settings (fall back to safe defaults) ----
+          [[ "$OUTPUT_FORMAT" =~ ^(apk|aab)$ ]] || OUTPUT_FORMAT="apk"
+          if [ "$OUTPUT_FORMAT" = "aab" ] && [ "${{ github.event.inputs.build_type }}" != "release" ]; then
+            echo "::error::AAB output requires a Signed Release build."
+            exit 1
+          fi
+          [[ "$ICON_SCALE" =~ ^[0-9]+$ ]] && [ "$ICON_SCALE" -ge 50 ] && [ "$ICON_SCALE" -le 100 ] || ICON_SCALE=69
+          [[ "$SPLASH_ENABLED" =~ ^(true|false)$ ]] || SPLASH_ENABLED="false"
+          [[ "$SPLASH_COLOR" =~ ^#[0-9a-fA-F]{6}$ ]] || SPLASH_COLOR="#0f172a"
+          [[ "$SPLASH_DURATION" =~ ^[0-9]+$ ]] && [ "$SPLASH_DURATION" -ge 500 ] && [ "$SPLASH_DURATION" -le 5000 ] || SPLASH_DURATION=1500
+          [[ "$ORIENTATION" =~ ^(auto|portrait|landscape)$ ]] || ORIENTATION="auto"
+          [[ "$FULLSCREEN" =~ ^(true|false)$ ]] || FULLSCREEN="false"
+          [[ "$PERMISSIONS" =~ ^[A-Z_,]*$ ]] || PERMISSIONS=""
+
+          echo "output_format=$OUTPUT_FORMAT" >> $GITHUB_OUTPUT
+          echo "icon_scale=$ICON_SCALE" >> $GITHUB_OUTPUT
+          echo "splash_enabled=$SPLASH_ENABLED" >> $GITHUB_OUTPUT
+          echo "splash_color=$SPLASH_COLOR" >> $GITHUB_OUTPUT
+          echo "splash_duration=$SPLASH_DURATION" >> $GITHUB_OUTPUT
+          echo "orientation=$ORIENTATION" >> $GITHUB_OUTPUT
+          echo "fullscreen=$FULLSCREEN" >> $GITHUB_OUTPUT
+          echo "permissions=$PERMISSIONS" >> $GITHUB_OUTPUT
 
           echo "app_id=$APP_ID" >> $GITHUB_OUTPUT
           echo "app_name=$APP_NAME" >> $GITHUB_OUTPUT
@@ -128,6 +159,128 @@ jobs:
 
           npx cap add android
 
+      - name: Apply App Settings (Permissions, Orientation, Fullscreen, Splash)
+        env:
+          PERMS: ${{ steps.meta.outputs.permissions }}
+          ORIENTATION: ${{ steps.meta.outputs.orientation }}
+          FULLSCREEN: ${{ steps.meta.outputs.fullscreen }}
+          SPLASH_ENABLED: ${{ steps.meta.outputs.splash_enabled }}
+          SPLASH_COLOR: ${{ steps.meta.outputs.splash_color }}
+          SPLASH_DURATION: ${{ steps.meta.outputs.splash_duration }}
+        run: |
+          cd build-env
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          STYLES="android/app/src/main/res/values/styles.xml"
+
+          # ---- Permissions + screen orientation (AndroidManifest.xml) ----
+          python3 - "$MANIFEST" <<'PY'
+          import os, sys
+          path = sys.argv[1]
+          s = open(path, encoding="utf-8").read()
+          perm_map = {
+              "CAMERA": ["CAMERA"],
+              "RECORD_AUDIO": ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"],
+              "LOCATION": ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"],
+              "VIBRATE": ["VIBRATE"],
+              "NETWORK_STATE": ["ACCESS_NETWORK_STATE"],
+          }
+          names = []
+          for p in os.environ.get("PERMS", "").split(","):
+              names += perm_map.get(p.strip(), [])
+          add = ""
+          for n in dict.fromkeys(names):
+              full = "android.permission." + n
+              if full not in s:
+                  add += '    <uses-permission android:name="%s" />\n' % full
+          if add:
+              if "</manifest>" in s:
+                  s = s.replace("</manifest>", add + "</manifest>", 1)
+                  print("Added permissions:", ", ".join(dict.fromkeys(names)))
+              else:
+                  print("::warning::</manifest> not found; permissions skipped")
+
+          value = {"portrait": "portrait", "landscape": "sensorLandscape"}.get(os.environ.get("ORIENTATION", "auto"))
+          if value:
+              marker = 'android:name=".MainActivity"'
+              if marker in s and "android:screenOrientation" not in s:
+                  s = s.replace(marker, marker + '\n            android:screenOrientation="%s"' % value, 1)
+                  print("Orientation set to", value)
+              else:
+                  print("::warning::Could not set screen orientation (MainActivity not found)")
+          open(path, "w", encoding="utf-8").write(s)
+          PY
+
+          # ---- Fullscreen (hide status bar) ----
+          if [ "$FULLSCREEN" = "true" ]; then
+            if grep -q '<item name="android:background">@null</item>' "$STYLES"; then
+              sed -i 's|<item name="android:background">@null</item>|<item name="android:background">@null</item>\n        <item name="android:windowFullscreen">true</item>|' "$STYLES"
+              echo "Fullscreen enabled"
+            else
+              echo "::warning::Could not enable fullscreen (theme anchor not found)"
+            fi
+          fi
+
+          # ---- Splash screen (native background + generated images + web overlay) ----
+          if [ "$SPLASH_ENABLED" = "true" ]; then
+            if ! command -v convert &> /dev/null; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+            fi
+
+            LOGO=""
+            if [ -f "../workspace/icon.png" ]; then
+              convert "../workspace/icon.png" -resize 256x256 "www/__splash_logo.png"
+              LOGO="www/__splash_logo.png"
+            fi
+
+            # Native splash background colour (Android 12+ / androidx SplashScreen)
+            if grep -q 'Theme.SplashScreen' "$STYLES"; then
+              mkdir -p android/app/src/main/res/values
+              printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="kz_splash_bg">%s</color>\n</resources>\n' "$SPLASH_COLOR" > android/app/src/main/res/values/kz_splash_color.xml
+              sed -i 's|<item name="android:background">@drawable/splash</item>|<item name="android:background">@drawable/splash</item>\n        <item name="windowSplashScreenBackground">@color/kz_splash_bg</item>|' "$STYLES"
+            else
+              echo "::warning::Theme.SplashScreen not found; native splash colour skipped"
+            fi
+
+            # Regenerate every splash.png (all densities / orientations) with colour + logo
+            find android/app/src/main/res -name 'splash.png' | while read -r img; do
+              dims=$(identify -format '%wx%h' "$img")
+              min=$(identify -format '%[fx:min(w,h)]' "$img")
+              logo_size=$(( min / 4 ))
+              if [ -n "$LOGO" ]; then
+                convert -size "$dims" "xc:$SPLASH_COLOR" \( "$LOGO" -resize "${logo_size}x${logo_size}" \) -gravity center -composite -depth 8 "$img"
+              else
+                convert -size "$dims" "xc:$SPLASH_COLOR" -depth 8 "$img"
+              fi
+            done
+
+            # Web-layer overlay so the logo stays up for the chosen duration
+            python3 - <<'PY'
+          import os, re
+          path = "www/index.html"
+          color = os.environ["SPLASH_COLOR"]
+          dur = int(os.environ["SPLASH_DURATION"])
+          html = open(path, encoding="utf-8").read()
+          logo = ""
+          if os.path.exists("www/__splash_logo.png"):
+              logo = '<img src="__splash_logo.png" alt="" style="width:96px;height:96px;object-fit:contain;border-radius:22px">'
+          snippet = (
+              '<div id="__splash" style="position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483647;'
+              'display:flex;align-items:center;justify-content:center;background:__COLOR__;transition:opacity .35s ease">__LOGO__</div>\n'
+              '<script>(function(){var s=document.getElementById("__splash");if(!s)return;var t0=Date.now();'
+              'function hide(){var w=Math.max(0,__DUR__-(Date.now()-t0));setTimeout(function(){s.style.opacity="0";'
+              'setTimeout(function(){if(s.parentNode)s.parentNode.removeChild(s);},400);},w);}'
+              'if(document.readyState==="complete")hide();else window.addEventListener("load",hide);})();</script>'
+          ).replace("__COLOR__", color).replace("__LOGO__", logo).replace("__DUR__", str(dur))
+          m = re.search(r"<body[^>]*>", html, re.I)
+          if m:
+              html = html[:m.end()] + "\n" + snippet + html[m.end():]
+              open(path, "w", encoding="utf-8").write(html)
+              print("Splash overlay injected")
+          else:
+              print("::warning::No <body> tag in index.html; web splash skipped")
+          PY
+          fi
+
       - name: Configure Android Manifest, Versioning & Icons
         run: |
           cd build-env
@@ -144,7 +297,7 @@ jobs:
             fi
             # Adaptive icon: foreground must sit inside the safe zone (else launcher zooms/crops it)
             ICON="../workspace/icon.png"
-            ICON_SCALE=69   # % of the 108dp adaptive canvas. Bigger = larger icon (100 = original zoomed look, 62 = fully inside safe zone)
+            ICON_SCALE="${{ steps.meta.outputs.icon_scale }}"   # % of the 108dp adaptive canvas (set from the Config tab)
             read R G B A <<< "$(convert "$ICON" -crop 1x1+0+0 +repage -format '%[fx:int(255*r)] %[fx:int(255*g)] %[fx:int(255*b)] %[fx:int(255*a)]' info:)"
             if [ "${A:-255}" -lt 128 ]; then BG_HEX="#FFFFFF"; else BG_HEX=$(printf '#%02X%02X%02X' "$R" "$G" "$B"); fi
             mkdir -p android/app/src/main/res/values
@@ -164,7 +317,9 @@ jobs:
           npx cap sync android
 
       - name: Configure Signing & Run Gradle Build
+        id: build
         env:
+          OUTPUT_FORMAT: ${{ steps.meta.outputs.output_format }}
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -242,45 +397,68 @@ jobs:
             echo "=== keystore.properties ==="
             cat keystore.properties | sed 's/Password=.*/Password=***/'
 
-            ./gradlew assembleRelease --no-daemon --parallel --stacktrace
+            if [ "$OUTPUT_FORMAT" = "aab" ]; then
+              ./gradlew bundleRelease --no-daemon --parallel --stacktrace
 
-            if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-              cp app/build/outputs/apk/release/app-release.apk ../../output.apk
-            elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
-              echo "::error::APK was built but remains UNSIGNED. Signing config was not applied."
-              exit 1
+              if [ -f app/build/outputs/bundle/release/app-release.aab ]; then
+                cp app/build/outputs/bundle/release/app-release.aab ../../output.aab
+                echo "out_file=output.aab" >> "$GITHUB_OUTPUT"
+                echo "out_kind=aab" >> "$GITHUB_OUTPUT"
+              else
+                echo "::error::Release AAB was not generated."
+                find app/build/outputs -type f 2>/dev/null || true
+                exit 1
+              fi
             else
-              echo "::error::Release APK was not generated."
-              find app/build/outputs -type f -name "*.apk" 2>/dev/null || true
-              exit 1
+              ./gradlew assembleRelease --no-daemon --parallel --stacktrace
+
+              if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+                cp app/build/outputs/apk/release/app-release.apk ../../output.apk
+                echo "out_file=output.apk" >> "$GITHUB_OUTPUT"
+                echo "out_kind=apk" >> "$GITHUB_OUTPUT"
+              elif [ -f app/build/outputs/apk/release/app-release-unsigned.apk ]; then
+                echo "::error::APK was built but remains UNSIGNED. Signing config was not applied."
+                exit 1
+              else
+                echo "::error::Release APK was not generated."
+                find app/build/outputs -type f -name "*.apk" 2>/dev/null || true
+                exit 1
+              fi
             fi
           else
             ./gradlew assembleDebug --no-daemon --parallel
             cp app/build/outputs/apk/debug/app-debug.apk ../../output.apk
+            echo "out_file=output.apk" >> "$GITHUB_OUTPUT"
+            echo "out_kind=apk" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Verify Generated APK
+      - name: Verify Generated Output
+        env:
+          OUT_FILE: ${{ steps.build.outputs.out_file }}
         run: |
-          if [ ! -f "output.apk" ]; then
-            echo "::error::APK file was not generated."
+          if [ -z "$OUT_FILE" ] || [ ! -f "$OUT_FILE" ]; then
+            echo "::error::Output file was not generated."
             exit 1
           fi
 
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner not found in Android SDK."
-            exit 1
+          if [[ "$OUT_FILE" == *.aab ]]; then
+            jarsigner -verify "$OUT_FILE" | tail -n 3
+          else
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+            if [ -z "$APKSIGNER" ]; then
+              echo "::error::apksigner not found in Android SDK."
+              exit 1
+            fi
+            "$APKSIGNER" verify --verbose "$OUT_FILE"
           fi
+          ls -lh "$OUT_FILE"
 
-          "$APKSIGNER" verify --verbose output.apk
-          ls -lh output.apk
-
-      - name: Upload APK Artifact
+      - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: apk-${{ github.event.inputs.build_id }}
-          path: output.apk
-          retention-days: 3
+          name: ${{ steps.build.outputs.out_kind }}-${{ github.event.inputs.build_id }}
+          path: ${{ steps.build.outputs.out_file }}
+          retention-days: 7
           if-no-files-found: error
 
       - name: Cleanup Temporary Build Branch
