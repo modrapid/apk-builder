@@ -1,0 +1,24 @@
+{
+  "appName": "Nibuo",
+  "packageId": "com.nibuo.app",
+  "versionName": "1.0.3",
+  "versionCode": 2,
+  "internetPermission": true,
+  "sourceType": "url",
+  "appUrl": "https://nibuo.com/",
+  "outputFormat": "apk",
+  "iconScale": 66,
+  "splashEnabled": false,
+  "splashColor": "#0f172a",
+  "splashDuration": 1500,
+  "orientation": "auto",
+  "fullscreen": false,
+  "permissions": [
+    "LOCATION",
+    "NOTIFICATIONS",
+    "FILES",
+    "VIBRATE",
+    "AUDIO_SETTINGS",
+    "BIOMETRIC"
+  ]
+}
