@@ -72,7 +72,7 @@ jobs:
           VERSION_CODE=$(jq -r '.versionCode' workspace/config.json)
           INTERNET_PERM=$(jq -r '.internetPermission' workspace/config.json)
           OUTPUT_FORMAT=$(jq -r '.outputFormat // "apk"' workspace/config.json)
-          ICON_SCALE=$(jq -r '.iconScale // 69' workspace/config.json)
+          ICON_SCALE=$(jq -r '.iconScale // 66' workspace/config.json)
           SPLASH_ENABLED=$(jq -r '.splashEnabled // false' workspace/config.json)
           SPLASH_COLOR=$(jq -r '.splashColor // "#0f172a"' workspace/config.json)
           SPLASH_DURATION=$(jq -r '.splashDuration // 1500' workspace/config.json)
@@ -96,7 +96,7 @@ jobs:
             echo "::error::AAB output requires a Signed Release build."
             exit 1
           fi
-          [[ "$ICON_SCALE" =~ ^[0-9]+$ ]] && [ "$ICON_SCALE" -ge 50 ] && [ "$ICON_SCALE" -le 100 ] || ICON_SCALE=69
+          [[ "$ICON_SCALE" =~ ^[0-9]+$ ]] && [ "$ICON_SCALE" -ge 50 ] && [ "$ICON_SCALE" -le 100 ] || ICON_SCALE=66
           [[ "$SPLASH_ENABLED" =~ ^(true|false)$ ]] || SPLASH_ENABLED="false"
           [[ "$SPLASH_COLOR" =~ ^#[0-9a-fA-F]{6}$ ]] || SPLASH_COLOR="#0f172a"
           [[ "$SPLASH_DURATION" =~ ^[0-9]+$ ]] && [ "$SPLASH_DURATION" -ge 500 ] && [ "$SPLASH_DURATION" -le 5000 ] || SPLASH_DURATION=1500
@@ -346,6 +346,98 @@ jobs:
           PY
           fi
 
+      - name: Native Back Button & Runtime Permission Prompts
+        env:
+          PERMS: ${{ steps.meta.outputs.permissions }}
+          APP_ID: ${{ steps.meta.outputs.app_id }}
+        run: |
+          cd build-env
+          python3 - <<'PY'
+          import os, glob
+          pkg = os.environ["APP_ID"]
+          perm_map = {
+              "CAMERA": ["android.permission.CAMERA"],
+              "RECORD_AUDIO": ["android.permission.RECORD_AUDIO"],
+              "LOCATION": ["android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION"],
+          }
+          runtime = []
+          for p in os.environ.get("PERMS", "").split(","):
+              runtime += perm_map.get(p.strip(), [])
+          runtime = list(dict.fromkeys(runtime))
+          perms_java = ", ".join('"%s"' % x for x in runtime)
+          toast = "\u09ac\u09c7\u09b0 \u09b9\u09a4\u09c7 \u0986\u09ac\u09be\u09b0 \u09ac\u09cd\u09af\u09be\u0995 \u099a\u09be\u09aa\u09c1\u09a8"
+          found = glob.glob("android/app/src/main/java/**/MainActivity.java", recursive=True)
+          if not found:
+              raise SystemExit("::error::MainActivity.java not found")
+          java = """package __PKG__;
+
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.os.Bundle;
+          import android.webkit.WebView;
+          import android.widget.Toast;
+          import androidx.activity.OnBackPressedCallback;
+          import androidx.core.app.ActivityCompat;
+          import androidx.core.content.ContextCompat;
+          import com.getcapacitor.BridgeActivity;
+          import java.util.ArrayList;
+          import java.util.List;
+
+          public class MainActivity extends BridgeActivity {
+              private static final String[] RUNTIME_PERMISSIONS = new String[] { __PERMS__ };
+              private long lastBackPress = 0;
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  askPermissionsOnFirstLaunch();
+
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                          if (webView == null) {
+                              finish();
+                              return;
+                          }
+                          if (webView.canGoBack()) {
+                              webView.goBack();
+                              return;
+                          }
+                          // Single-page apps: let the page close its open panel/modal (Escape), exit only on a second quick back press
+                          webView.evaluateJavascript("(function(){try{var o={key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true};document.dispatchEvent(new KeyboardEvent('keydown',o));document.dispatchEvent(new KeyboardEvent('keyup',o));}catch(e){}})();", null);
+                          long now = System.currentTimeMillis();
+                          if (now - lastBackPress < 2000) {
+                              finish();
+                          } else {
+                              lastBackPress = now;
+                              Toast.makeText(MainActivity.this, "__TOAST__", Toast.LENGTH_SHORT).show();
+                          }
+                      }
+                  });
+              }
+
+              private void askPermissionsOnFirstLaunch() {
+                  if (RUNTIME_PERMISSIONS.length == 0) return;
+                  SharedPreferences prefs = getSharedPreferences("app_runtime_perms", MODE_PRIVATE);
+                  if (prefs.getBoolean("asked", false)) return;
+                  prefs.edit().putBoolean("asked", true).apply();
+                  List<String> missing = new ArrayList<>();
+                  for (String p : RUNTIME_PERMISSIONS) {
+                      if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) missing.add(p);
+                  }
+                  if (!missing.isEmpty()) {
+                      ActivityCompat.requestPermissions(this, missing.toArray(new String[0]), 7001);
+                  }
+              }
+          }
+          """
+          import textwrap
+          java = textwrap.dedent(java).replace("__PKG__", pkg).replace("__PERMS__", perms_java).replace("__TOAST__", toast)
+          open(found[0], "w", encoding="utf-8").write(java)
+          print("MainActivity written:", found[0], "runtime perms:", runtime)
+          PY
+
       - name: Allow HTTP Link (cleartext traffic)
         if: steps.meta.outputs.cleartext == 'true'
         run: |
@@ -370,23 +462,41 @@ jobs:
             if ! command -v convert &> /dev/null; then
               sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
             fi
-            # Adaptive icon: foreground must sit inside the safe zone (else launcher zooms/crops it)
             ICON="../workspace/icon.png"
-            ICON_SCALE="${{ steps.meta.outputs.icon_scale }}"   # % of the 108dp adaptive canvas (set from the Config tab)
-            read R G B A <<< "$(convert "$ICON" -crop 1x1+0+0 +repage -format '%[fx:int(255*r)] %[fx:int(255*g)] %[fx:int(255*b)] %[fx:int(255*a)]' info:)"
-            if [ "${A:-255}" -lt 128 ]; then BG_HEX="#FFFFFF"; else BG_HEX=$(printf '#%02X%02X%02X' "$R" "$G" "$B"); fi
-            mkdir -p android/app/src/main/res/values
-            printf '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">%s</color>\n</resources>\n' "$BG_HEX" > android/app/src/main/res/values/ic_launcher_background.xml
+            ICON_SCALE="${{ steps.meta.outputs.icon_scale }}"   # % of the 108dp adaptive canvas (Config tab)
+            RES="android/app/src/main/res"
+            # Opaque image -> adaptive icon whose background is a blurred copy of the SAME image (no foreign colour).
+            # Transparent image -> plain legacy icon (the image exactly as uploaded, nothing added).
+            OPAQUE=$(identify -format '%[opaque]' "$ICON" | head -n 1)
+            echo "Icon opaque: $OPAQUE"
 
             for density in mdpi:48:108 hdpi:72:162 xhdpi:96:216 xxhdpi:144:324 xxxhdpi:192:432; do
               IFS=: read folder size fgsize <<< "$density"
-              inner=$(( fgsize * ICON_SCALE / 100 ))
-              target_dir="android/app/src/main/res/mipmap-${folder}"
+              target_dir="$RES/mipmap-${folder}"
               mkdir -p "$target_dir"
+              half=$(( size / 2 ))
+              # Legacy square icon = the uploaded image itself
               convert "$ICON" -resize "${size}x${size}!" "$target_dir/ic_launcher.png"
-              convert "$ICON" -resize "${size}x${size}!" "$target_dir/ic_launcher_round.png"
-              convert "$ICON" -resize "${inner}x${inner}" -background none -gravity center -extent "${fgsize}x${fgsize}" "$target_dir/ic_launcher_foreground.png"
+              # Legacy round icon = same image cut to a circle
+              convert "$ICON" -resize "${size}x${size}!" \( -size "${size}x${size}" xc:none -fill white -draw "circle ${half},${half} ${half},0" \) -compose DstIn -composite "$target_dir/ic_launcher_round.png"
+
+              if [ "$OPAQUE" = "True" ] || [ "$OPAQUE" = "true" ]; then
+                inner=$(( fgsize * ICON_SCALE / 100 ))
+                blur=$(( fgsize / 12 ))
+                convert "$ICON" -resize "${fgsize}x${fgsize}^" -gravity center -extent "${fgsize}x${fgsize}" -virtual-pixel edge -blur "0x${blur}" -alpha off "$target_dir/ic_launcher_bg_art.png"
+                convert "$ICON" -resize "${inner}x${inner}" -background none -gravity center -extent "${fgsize}x${fgsize}" "$target_dir/ic_launcher_foreground.png"
+              fi
             done
+
+            if [ "$OPAQUE" = "True" ] || [ "$OPAQUE" = "true" ]; then
+              mkdir -p "$RES/mipmap-anydpi-v26"
+              for n in ic_launcher ic_launcher_round; do
+                printf '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n    <background android:drawable="@mipmap/ic_launcher_bg_art"/>\n    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n' > "$RES/mipmap-anydpi-v26/$n.xml"
+              done
+            else
+              # no adaptive layer -> launcher uses the legacy PNGs generated above
+              rm -f "$RES/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/ic_launcher_round.xml"
+            fi
           fi
 
           npx cap sync android
