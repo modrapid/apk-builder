@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import {
   ApkProject, ProjectFile, ProjectConfig, BuildStatusResponse, BuildMeta, HistoryItem,
-  OutputFormat, Orientation, SourceType, PERMISSION_OPTIONS, resolveAppUrl,
+  OutputFormat, Orientation, SourceType, PERMISSION_OPTIONS, resolveAppUrl, bumpVersionName,
   DEFAULT_ICON_SCALE, DEFAULT_SPLASH_COLOR, DEFAULT_SPLASH_DURATION,
   validatePackageId, sanitizeRelativePath,
 } from '@/lib/types';
@@ -105,6 +105,8 @@ function normalizeConfig(raw: Partial<ProjectConfig> | undefined, fallbackName: 
     // projects saved before link mode existed (no sourceType) stay code projects
     sourceType: raw.sourceType === 'url' ? 'url' : 'code',
     appUrl: typeof raw.appUrl === 'string' ? raw.appUrl.slice(0, 2000) : '',
+    lastBuiltVersionName: typeof raw.lastBuiltVersionName === 'string' ? raw.lastBuiltVersionName : undefined,
+    lastBuiltVersionCode: Number.isFinite(Number(raw.lastBuiltVersionCode)) && Number(raw.lastBuiltVersionCode) > 0 ? Math.floor(Number(raw.lastBuiltVersionCode)) : undefined,
   };
 }
 
@@ -154,6 +156,7 @@ export default function ApkBuilderApp() {
   const [showNewProject, setShowNewProject] = useState<boolean>(false);
   const [newProjectName, setNewProjectName] = useState<string>('New Android App');
   const [newProjectTemplate, setNewProjectTemplate] = useState<string>('counter');
+  const [showAllPerms, setShowAllPerms] = useState<boolean>(false);
   const [newProjectSource, setNewProjectSource] = useState<SourceType>('url');
   const [newProjectUrl, setNewProjectUrl] = useState<string>('');
 
@@ -172,6 +175,7 @@ export default function ApkBuilderApp() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const storageTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingProjects = useRef<ApkProject[] | null>(null);
+  const projectsRef = useRef<ApkProject[]>([]);
   const [saveState, setSaveState] = useState<'saved' | 'saving'>('saved');
   const [keyboardOpen, setKeyboardOpen] = useState<boolean>(false);
 
@@ -280,6 +284,7 @@ export default function ApkBuilderApp() {
     setActiveProjectId(initial.id);
   }, []);
 
+  projectsRef.current = projects;
   const currentProject = projects.find((p) => p.id === activeProjectId) || projects[0];
   const currentFile = currentProject?.files.find((f) => f.path === activeFilePath);
 
@@ -554,8 +559,26 @@ export default function ApkBuilderApp() {
     reader.readAsDataURL(file);
   };
 
-  const startBuild = async (project: ApkProject) => {
+  const startBuild = async (project: ApkProject, opts?: { noBump?: boolean }) => {
     if (!project) return;
+    // Automatic version bump: only when the version was NOT changed since the last build
+    if (!opts?.noBump) {
+      const c = project.config;
+      const lastName =
+        c.lastBuiltVersionName ??
+        buildMetas.find((m) => m.projectId === project.id)?.versionName;
+      const lastCode = c.lastBuiltVersionCode;
+      let name = c.versionName;
+      let code = c.versionCode;
+      if (lastName && name === lastName) name = bumpVersionName(name);
+      if (lastCode !== undefined ? code <= lastCode : name !== c.versionName) {
+        code = lastCode !== undefined ? lastCode + 1 : code + 1;
+      }
+      if (name !== c.versionName || code !== c.versionCode) {
+        project = { ...project, config: { ...c, versionName: name, versionCode: code } };
+        showToast(`Version updated to ${name} (${code})`);
+      }
+    }
     if (!validatePackageId(project.config.packageId)) {
       setActiveTab('settings');
       showToast('Fix invalid Package ID before building');
@@ -619,6 +642,18 @@ export default function ApkBuilderApp() {
         try { localStorage.setItem(META_KEY, JSON.stringify(next)); } catch {}
         return next;
       });
+
+      {
+        const patch = {
+          versionName: project.config.versionName,
+          versionCode: project.config.versionCode,
+          lastBuiltVersionName: project.config.versionName,
+          lastBuiltVersionCode: project.config.versionCode,
+        };
+        saveProjectsToStorage(
+          projectsRef.current.map((p) => (p.id === project.id ? { ...p, updatedAt: Date.now(), config: { ...p.config, ...patch } } : p))
+        );
+      }
 
       setBuildId(data.buildId);
       setBuildStatus({
@@ -725,7 +760,7 @@ export default function ApkBuilderApp() {
     }
     setActiveProjectId(proj.id);
     setActiveTab('build');
-    startBuild({ ...proj, config: { ...proj.config, buildType: meta.buildType, outputFormat: meta.outputFormat } });
+    startBuild({ ...proj, config: { ...proj.config, buildType: meta.buildType, outputFormat: meta.outputFormat } }, { noBump: true });
   };
 
   const handleDeleteProject = () => {
@@ -1020,7 +1055,7 @@ export default function ApkBuilderApp() {
             <div className="card space-y-3 text-center">
               <FolderOpen className="mx-auto h-8 w-8 text-zinc-600" />
               <p className="text-sm text-zinc-300">Link mode needs no files.</p>
-              <p className="text-xs text-zinc-500">Switch the app source to Code in the Config tab if you want to build from HTML/CSS/JS files.</p>
+              <p className="text-xs text-zinc-500">To build from HTML/CSS/JS files, create a new project and choose Code.</p>
             </div>
           </div>
         )}
@@ -1117,20 +1152,6 @@ export default function ApkBuilderApp() {
 
         {activeTab === 'settings' && (
           <div className="p-4 space-y-4 pb-10">
-            <div className="card space-y-3">
-              <h2 className="section-title"><Link2 className="h-3.5 w-3.5" /> App source</h2>
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => setConfig({ sourceType: 'url' })} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${isLinkMode ? 'seg-on' : 'seg-off'}`}>
-                  🔗 Website link
-                </button>
-                <button type="button" onClick={() => setConfig({ sourceType: 'code' })} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${!isLinkMode ? 'seg-on' : 'seg-off'}`}>
-                  &lt;/&gt; Code
-                </button>
-              </div>
-              <p className="text-xs text-zinc-500">
-                {isLinkMode ? 'The APK is built from your website link only.' : 'The APK is built from your project files (HTML/CSS/JS).'}
-              </p>
-            </div>
             <div className="card space-y-4">
               <h2 className="section-title"><Info className="h-3.5 w-3.5" /> Android App Metadata</h2>
               <div>
@@ -1261,6 +1282,9 @@ export default function ApkBuilderApp() {
                   <span>Smaller</span>
                   <span>Bigger</span>
                 </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">
+                  66% fits the launcher shape exactly, like normal apps. Lower = more space around the logo, higher = edges get cropped. Applies to opaque icons; transparent PNGs are used as-is.
+                </p>
               </div>
               {cfg.iconBase64 ? (
                 <div className="flex items-center justify-center gap-6 py-2">
@@ -1401,7 +1425,7 @@ export default function ApkBuilderApp() {
 
             <div className="card space-y-3">
               <h2 className="section-title"><ShieldCheck className="h-3.5 w-3.5" /> Extra Permissions</h2>
-              {PERMISSION_OPTIONS.map((perm) => (
+              {PERMISSION_OPTIONS.filter((perm) => showAllPerms || perm.featured || permissions.includes(perm.id)).map((perm) => (
                 <label key={perm.id} className="flex items-center justify-between">
                   <div>
                     <div className="text-sm font-medium text-zinc-100">{perm.label}</div>
@@ -1421,6 +1445,13 @@ export default function ApkBuilderApp() {
                   />
                 </label>
               ))}
+              <button
+                type="button"
+                onClick={() => setShowAllPerms(!showAllPerms)}
+                className="btn btn-secondary btn-sm w-full"
+              >
+                {showAllPerms ? 'Show less' : `See all (${PERMISSION_OPTIONS.length})`}
+              </button>
             </div>
 
             <div className="card space-y-3">
