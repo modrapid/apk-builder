@@ -35,19 +35,22 @@ export async function GET(req: NextRequest) {
     const zipBuffer = await zipRes.arrayBuffer();
     const zip = await JSZip.loadAsync(zipBuffer);
 
-    const apkFile = zip.file('output.apk');
-    if (!apkFile) {
-      throw new Error('Artifact archive did not contain output.apk');
+    const isAab = !zip.file('output.apk') && !!zip.file('output.aab');
+    const outFile = zip.file(isAab ? 'output.aab' : 'output.apk');
+    if (!outFile) {
+      throw new Error('Artifact archive did not contain output.apk or output.aab');
     }
 
-    const apkUint8 = await apkFile.async('uint8array');
+    const bytes = await outFile.async('uint8array');
+    const ext = isAab ? 'aab' : 'apk';
 
-    return new NextResponse(Buffer.from(apkUint8), {
+    return new NextResponse(Buffer.from(bytes), {
       status: 200,
       headers: {
-        'Content-Type': 'application/vnd.android.package-archive',
-        'Content-Disposition': `attachment; filename="${fileName}.apk"`,
-        'Content-Length': apkUint8.byteLength.toString(),
+        'Content-Type': isAab ? 'application/octet-stream' : 'application/vnd.android.package-archive',
+        'Content-Disposition': `attachment; filename="${fileName}.${ext}"`,
+        'Content-Length': bytes.byteLength.toString(),
+        'X-File-Ext': ext,
         'Cache-Control': 'no-store',
       },
     });
