@@ -232,6 +232,7 @@ jobs:
           SPLASH_ENABLED: ${{ steps.meta.outputs.splash_enabled }}
           SPLASH_COLOR: ${{ steps.meta.outputs.splash_color }}
           SPLASH_DURATION: ${{ steps.meta.outputs.splash_duration }}
+          CLEARTEXT: ${{ steps.meta.outputs.cleartext }}
         run: |
           cd build-env
           MANIFEST="android/app/src/main/AndroidManifest.xml"
@@ -239,30 +240,59 @@ jobs:
 
           # ---- Permissions + screen orientation (AndroidManifest.xml) ----
           python3 - "$MANIFEST" <<'PY'
-          import os, sys
+          import json, os, sys
           path = sys.argv[1]
           s = open(path, encoding="utf-8").read()
-          perm_map = {
-              "CAMERA": ["CAMERA"],
-              "RECORD_AUDIO": ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"],
-              "LOCATION": ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION"],
-              "VIBRATE": ["VIBRATE"],
-              "NETWORK_STATE": ["ACCESS_NETWORK_STATE"],
+          # id -> permissions as (name, maxSdkVersion|None, ask-at-first-launch-from-SDK|None) and optional hardware features
+          A = "android.permission."
+          perm_spec = {
+              "CAMERA": {"p": [("CAMERA", None, 1)], "f": ["android.hardware.camera", "android.hardware.camera.autofocus"]},
+              "RECORD_AUDIO": {"p": [("RECORD_AUDIO", None, 1), ("MODIFY_AUDIO_SETTINGS", None, None)], "f": ["android.hardware.microphone"]},
+              "LOCATION": {"p": [("ACCESS_FINE_LOCATION", None, 1), ("ACCESS_COARSE_LOCATION", None, 1)], "f": ["android.hardware.location", "android.hardware.location.gps"]},
+              "NOTIFICATIONS": {"p": [("POST_NOTIFICATIONS", None, 33)]},
+              "FILES": {"p": [("READ_EXTERNAL_STORAGE", 32, 1), ("WRITE_EXTERNAL_STORAGE", 32, 1), ("READ_MEDIA_IMAGES", None, 33), ("READ_MEDIA_VIDEO", None, 33), ("READ_MEDIA_AUDIO", None, 33)]},
+              "VIBRATE": {"p": [("VIBRATE", None, None)]},
+              "NETWORK_STATE": {"p": [("ACCESS_NETWORK_STATE", None, None)]},
+              "WIFI_STATE": {"p": [("ACCESS_WIFI_STATE", None, None)]},
+              "AUDIO_SETTINGS": {"p": [("MODIFY_AUDIO_SETTINGS", None, None)]},
+              "BLUETOOTH": {"p": [("BLUETOOTH", 30, None), ("BLUETOOTH_ADMIN", 30, None), ("BLUETOOTH_CONNECT", None, 31), ("BLUETOOTH_SCAN", None, 31)], "f": ["android.hardware.bluetooth", "android.hardware.bluetooth_le"]},
+              "CONTACTS": {"p": [("READ_CONTACTS", None, 1), ("WRITE_CONTACTS", None, 1)]},
+              "CALENDAR": {"p": [("READ_CALENDAR", None, 1), ("WRITE_CALENDAR", None, 1)]},
+              "CALL_PHONE": {"p": [("CALL_PHONE", None, 1)], "f": ["android.hardware.telephony"]},
+              "SEND_SMS": {"p": [("SEND_SMS", None, 1)], "f": ["android.hardware.telephony"]},
+              "ACTIVITY": {"p": [("ACTIVITY_RECOGNITION", None, 29)]},
+              "NFC": {"p": [("NFC", None, None)], "f": ["android.hardware.nfc"]},
+              "BIOMETRIC": {"p": [("USE_BIOMETRIC", None, None)]},
+              "WAKE_LOCK": {"p": [("WAKE_LOCK", None, None)]},
+              "BOOT": {"p": [("RECEIVE_BOOT_COMPLETED", None, None)]},
           }
-          names = []
-          for p in os.environ.get("PERMS", "").split(","):
-              names += perm_map.get(p.strip(), [])
+          perms = {}      # name -> (maxSdk, askFromSdk)
+          features = []
+          for pid in os.environ.get("PERMS", "").split(","):
+              spec = perm_spec.get(pid.strip())
+              if not spec:
+                  continue
+              for name, max_sdk, ask in spec["p"]:
+                  perms.setdefault(name, (max_sdk, ask))
+              features += spec.get("f", [])
           add = ""
-          for n in dict.fromkeys(names):
-              full = "android.permission." + n
-              if full not in s:
-                  add += '    <uses-permission android:name="%s" />\n' % full
+          for name, (max_sdk, ask) in perms.items():
+              if (A + name) in s:
+                  continue
+              extra = ' android:maxSdkVersion="%d"' % max_sdk if max_sdk else ""
+              add += '    <uses-permission android:name="%s%s"%s />\n' % (A, name, extra)
+          for f in dict.fromkeys(features):
+              if f not in s:
+                  add += '    <uses-feature android:name="%s" android:required="false" />\n' % f
           if add:
               if "</manifest>" in s:
                   s = s.replace("</manifest>", add + "</manifest>", 1)
-                  print("Added permissions:", ", ".join(dict.fromkeys(names)))
+                  print("Added permissions:", ", ".join(perms))
               else:
                   print("::warning::</manifest> not found; permissions skipped")
+          # permissions the app asks for itself at first launch (read by the MainActivity step)
+          runtime = [{"p": A + n, "min": ask, "max": (mx or 999)} for n, (mx, ask) in perms.items() if ask]
+          json.dump(runtime, open("runtime-permissions.json", "w"))
 
           value = {"portrait": "portrait", "landscape": "sensorLandscape"}.get(os.environ.get("ORIENTATION", "auto"))
           if value:
@@ -274,6 +304,12 @@ jobs:
                   print("::warning::Could not set screen orientation (MainActivity not found)")
           open(path, "w", encoding="utf-8").write(s)
           PY
+
+          # ---- http:// link support (only when the website link is not https) ----
+          if [ "$CLEARTEXT" = "true" ] && ! grep -q 'usesCleartextTraffic' "$MANIFEST"; then
+            sed -i 's|<application|<application android:usesCleartextTraffic="true"|' "$MANIFEST"
+            echo "Cleartext (http) traffic enabled for this link"
+          fi
 
           # ---- Fullscreen (hide status bar) ----
           if [ "$FULLSCREEN" = "true" ]; then
@@ -348,24 +384,16 @@ jobs:
 
       - name: Native Back Button & Runtime Permission Prompts
         env:
-          PERMS: ${{ steps.meta.outputs.permissions }}
           APP_ID: ${{ steps.meta.outputs.app_id }}
         run: |
           cd build-env
           python3 - <<'PY'
-          import os, glob
+          import os, glob, json, textwrap
           pkg = os.environ["APP_ID"]
-          perm_map = {
-              "CAMERA": ["android.permission.CAMERA"],
-              "RECORD_AUDIO": ["android.permission.RECORD_AUDIO"],
-              "LOCATION": ["android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION"],
-          }
-          runtime = []
-          for p in os.environ.get("PERMS", "").split(","):
-              runtime += perm_map.get(p.strip(), [])
-          runtime = list(dict.fromkeys(runtime))
-          perms_java = ", ".join('"%s"' % x for x in runtime)
-          toast = "\u09ac\u09c7\u09b0 \u09b9\u09a4\u09c7 \u0986\u09ac\u09be\u09b0 \u09ac\u09cd\u09af\u09be\u0995 \u099a\u09be\u09aa\u09c1\u09a8"
+          runtime = json.load(open("runtime-permissions.json"))
+          rows = ", ".join('{"%s", "%d", "%d"}' % (r["p"], r["min"], r["max"]) for r in runtime)
+          # Exit hint follows the language of the page (Bengali page -> Bengali, everything else -> English)
+          toast_bn = "\u09ac\u09c7\u09b0 \u09b9\u09a4\u09c7 \u0986\u09ac\u09be\u09b0 \u09ac\u09cd\u09af\u09be\u0995 \u099a\u09be\u09aa\u09c1\u09a8"
           found = glob.glob("android/app/src/main/java/**/MainActivity.java", recursive=True)
           if not found:
               raise SystemExit("::error::MainActivity.java not found")
@@ -373,6 +401,7 @@ jobs:
 
           import android.content.SharedPreferences;
           import android.content.pm.PackageManager;
+          import android.os.Build;
           import android.os.Bundle;
           import android.webkit.WebView;
           import android.widget.Toast;
@@ -384,7 +413,8 @@ jobs:
           import java.util.List;
 
           public class MainActivity extends BridgeActivity {
-              private static final String[] RUNTIME_PERMISSIONS = new String[] { __PERMS__ };
+              // {permission, ask from SDK, ask up to SDK}
+              private static final String[][] RUNTIME_PERMISSIONS = new String[][] { __ROWS__ };
               private long lastBackPress = 0;
 
               @Override
@@ -404,15 +434,18 @@ jobs:
                               webView.goBack();
                               return;
                           }
-                          // Single-page apps: let the page close its open panel/modal (Escape), exit only on a second quick back press
-                          webView.evaluateJavascript("(function(){try{var o={key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true};document.dispatchEvent(new KeyboardEvent('keydown',o));document.dispatchEvent(new KeyboardEvent('keyup',o));}catch(e){}})();", null);
-                          long now = System.currentTimeMillis();
-                          if (now - lastBackPress < 2000) {
-                              finish();
-                          } else {
+                          // Single-page apps: let the page close its open panel/modal (Escape); exit only on a second quick back press
+                          String js = "(function(){try{var o={key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true};document.dispatchEvent(new KeyboardEvent('keydown',o));document.dispatchEvent(new KeyboardEvent('keyup',o));}catch(e){}return document.documentElement.lang||'';})()";
+                          webView.evaluateJavascript(js, value -> {
+                              long now = System.currentTimeMillis();
+                              if (now - lastBackPress < 2000) {
+                                  finish();
+                                  return;
+                              }
                               lastBackPress = now;
-                              Toast.makeText(MainActivity.this, "__TOAST__", Toast.LENGTH_SHORT).show();
-                          }
+                              boolean bn = value != null && value.toLowerCase().startsWith("\\"bn");
+                              Toast.makeText(MainActivity.this, bn ? "__TOAST_BN__" : "Press back again to exit", Toast.LENGTH_SHORT).show();
+                          });
                       }
                   });
               }
@@ -423,8 +456,10 @@ jobs:
                   if (prefs.getBoolean("asked", false)) return;
                   prefs.edit().putBoolean("asked", true).apply();
                   List<String> missing = new ArrayList<>();
-                  for (String p : RUNTIME_PERMISSIONS) {
-                      if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) missing.add(p);
+                  int sdk = Build.VERSION.SDK_INT;
+                  for (String[] row : RUNTIME_PERMISSIONS) {
+                      if (sdk < Integer.parseInt(row[1]) || sdk > Integer.parseInt(row[2])) continue;
+                      if (ContextCompat.checkSelfPermission(this, row[0]) != PackageManager.PERMISSION_GRANTED) missing.add(row[0]);
                   }
                   if (!missing.isEmpty()) {
                       ActivityCompat.requestPermissions(this, missing.toArray(new String[0]), 7001);
@@ -432,21 +467,10 @@ jobs:
               }
           }
           """
-          import textwrap
-          java = textwrap.dedent(java).replace("__PKG__", pkg).replace("__PERMS__", perms_java).replace("__TOAST__", toast)
+          java = textwrap.dedent(java).replace("__PKG__", pkg).replace("__ROWS__", rows).replace("__TOAST_BN__", toast_bn)
           open(found[0], "w", encoding="utf-8").write(java)
-          print("MainActivity written:", found[0], "runtime perms:", runtime)
+          print("MainActivity written:", found[0], "| runtime permissions:", [r["p"] for r in runtime])
           PY
-
-      - name: Allow HTTP Link (cleartext traffic)
-        if: steps.meta.outputs.cleartext == 'true'
-        run: |
-          cd build-env
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if ! grep -q 'usesCleartextTraffic' "$MANIFEST"; then
-            sed -i 's|<application|<application android:usesCleartextTraffic="true"|' "$MANIFEST"
-            echo "Cleartext (http) traffic enabled for this link"
-          fi
 
       - name: Configure Android Manifest, Versioning & Icons
         run: |
