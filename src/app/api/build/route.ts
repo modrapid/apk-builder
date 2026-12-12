@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyRequestAuth, getGitHubConfig } from '@/lib/auth';
-import { ProjectConfig, ProjectFile, validatePackageId, sanitizeRelativePath } from '@/lib/types';
+import {
+  ProjectConfig, ProjectFile, validatePackageId, sanitizeRelativePath,
+  clampInt, isHexColor, PERMISSION_IDS,
+  DEFAULT_ICON_SCALE, DEFAULT_SPLASH_COLOR, DEFAULT_SPLASH_DURATION,
+} from '@/lib/types';
 
 export async function POST(req: NextRequest) {
   if (!verifyRequestAuth(req)) {
@@ -72,12 +76,36 @@ export async function POST(req: NextRequest) {
       return data.sha as string;
     };
 
+    const outputFormat = config.outputFormat === 'aab' ? 'aab' : 'apk';
+    if (outputFormat === 'aab' && config.buildType !== 'release') {
+      return NextResponse.json(
+        { error: 'AAB output requires a Signed Release build. Switch Build Type to "Signed Release".' },
+        { status: 400 }
+      );
+    }
+
+    const orientation = ['auto', 'portrait', 'landscape'].includes(String(config.orientation))
+      ? String(config.orientation)
+      : 'auto';
+
+    const permissions = Array.isArray(config.permissions)
+      ? Array.from(new Set(config.permissions.filter((p): p is string => typeof p === 'string' && PERMISSION_IDS.includes(p))))
+      : [];
+
     const cleanConfig = {
       appName: config.appName.trim(),
       packageId: config.packageId.trim(),
       versionName: (config.versionName || '1.0.0').replace(/[^0-9a-zA-Z.-]/g, ''),
       versionCode: Math.max(1, Math.floor(Number(config.versionCode) || 1)),
       internetPermission: Boolean(config.internetPermission),
+      outputFormat,
+      iconScale: clampInt(config.iconScale, 50, 100, DEFAULT_ICON_SCALE),
+      splashEnabled: Boolean(config.splashEnabled),
+      splashColor: isHexColor(config.splashColor) ? config.splashColor : DEFAULT_SPLASH_COLOR,
+      splashDuration: clampInt(config.splashDuration, 500, 5000, DEFAULT_SPLASH_DURATION),
+      orientation,
+      fullscreen: Boolean(config.fullscreen),
+      permissions,
     };
     const configSha = await createBlob(JSON.stringify(cleanConfig, null, 2), 'utf-8');
     treeItems.push({ path: 'workspace/config.json', mode: '100644', type: 'blob', sha: configSha });
