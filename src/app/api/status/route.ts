@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyRequestAuth, getGitHubConfig } from '@/lib/auth';
+import { extractErrorSummary, friendlyHint } from '@/lib/buildLogs';
 
 export const dynamic = 'force-dynamic';
 
@@ -88,6 +89,7 @@ export async function GET(req: NextRequest) {
 
     // If completed successfully, locate the generated artifact ID
     let artifactId: number | undefined;
+    let outputKind: 'apk' | 'aab' | undefined;
     if (matchedRun.status === 'completed' && matchedRun.conclusion === 'success') {
       const artRes = await fetch(`${baseUrl}/actions/runs/${matchedRun.id}/artifacts`, {
         headers,
@@ -95,12 +97,33 @@ export async function GET(req: NextRequest) {
       });
       if (artRes.ok) {
         const artData = await artRes.json();
-        const targetArtifact = (artData.artifacts || []).find(
-          (a: { name: string }) => a.name === `apk-${buildId}`
-        ) || artData.artifacts?.[0];
+        const list: { id: number; name: string }[] = artData.artifacts || [];
+        const targetArtifact =
+          list.find((a) => a.name === `apk-${buildId}` || a.name === `aab-${buildId}`) || list[0];
         if (targetArtifact) {
           artifactId = targetArtifact.id;
+          outputKind = targetArtifact.name.startsWith('aab-') ? 'aab' : 'apk';
         }
+      }
+    }
+
+    // If the build failed, pull the job log and summarise the real error
+    let errorLogs: string | undefined;
+    let errorHint: string | undefined;
+    if (matchedRun.status === 'completed' && matchedRun.conclusion === 'failure' && job?.id) {
+      try {
+        const logRes = await fetch(`${baseUrl}/actions/jobs/${job.id}/logs`, {
+          headers,
+          cache: 'no-store',
+          redirect: 'follow',
+        });
+        if (logRes.ok) {
+          const rawLog = await logRes.text();
+          errorLogs = extractErrorSummary(rawLog);
+          errorHint = friendlyHint(rawLog);
+        }
+      } catch {
+        // log fetching is best-effort
       }
     }
 
@@ -112,6 +135,9 @@ export async function GET(req: NextRequest) {
       currentStage,
       steps,
       artifactId,
+      outputKind,
+      errorLogs,
+      errorHint,
     });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Status check failed';
