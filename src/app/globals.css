@@ -26,3 +26,77 @@ textarea::-webkit-scrollbar-thumb {
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+/* ───────── Code editor (textarea over a highlighted <pre>) ───────── */
+.code-font {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: 0;
+  font-variant-ligatures: none;
+  tab-size: 2;
+  -moz-tab-size: 2;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+.code-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 12px;
+  white-space: pre;
+  pointer-events: none;
+  color: #e4e4e7;
+  will-change: transform;
+}
+.code-textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  outline: none;
+  resize: none;
+  overflow: auto;
+  white-space: pre;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: #ffffff;
+}
+.code-textarea::selection {
+  background: rgba(16, 185, 129, 0.35);
+}
+.code-gutter {
+  color: #52525b;
+  text-align: right;
+  padding: 12px 8px 12px 6px;
+  white-space: pre;
+  user-select: none;
+  will-change: transform;
+}
+.code-layer mark {
+  background: transparent;
+  color: transparent;
+}
+.code-layer mark.find-hit {
+  background: rgba(250, 204, 21, 0.28);
+  border-radius: 2px;
+}
+.code-layer mark.find-cur {
+  background: rgba(251, 146, 60, 0.65);
+  border-radius: 2px;
+}
+.tk-c { color: #71717a; }
+.tk-s { color: #86efac; }
+.tk-n { color: #fbbf24; }
+.tk-k { color: #c084fc; }
+.tk-l { color: #fb923c; }
+.tk-f { color: #60a5fa; }
+.tk-t { color: #f472b6; }
+.tk-a { color: #38bdf8; }
+.tk-p { color: #7dd3fc; }
+.tk-m { color: #a1a1aa; }
