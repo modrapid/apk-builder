@@ -29,3 +29,9 @@ No code needed: open the **Link** tab, paste your website URL (e.g. `https://exa
 * Switch between **Website link** and **Code** any time from **Config → App source**.
 * `http://` links work too (cleartext is enabled automatically for them).
 * Links inside your own domain stay in the app; other domains open in the browser.
+
+## Notes
+* **Back button:** inside the app it goes back in the page history; on the first screen it asks to press back twice to exit.
+* **Permissions:** pick them in Config (main ones shown, the rest under "See all"). Runtime permissions (camera, microphone, location, notifications, files, contacts, ...) are requested when the app is opened for the first time.
+* **Version:** pressing Build without changing the version auto-bumps it (1.0.5 -> 1.0.6, version code +1). If you already changed it yourself, it is used as typed.
+* **Icon:** your image is used as-is. An opaque square PNG gets a blurred copy of itself as background (no foreign colour); a transparent PNG is used as a plain icon. Icon size 66% matches normal launcher apps.
