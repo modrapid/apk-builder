@@ -1,0 +1,21 @@
+{
+  "appName": "Mochi Merge",
+  "packageId": "com.nibuo.mochimerge",
+  "versionName": "1.0.5",
+  "versionCode": 1,
+  "internetPermission": true,
+  "sourceType": "code",
+  "appUrl": "",
+  "outputFormat": "apk",
+  "iconScale": 69,
+  "splashEnabled": false,
+  "splashColor": "#0f172a",
+  "splashDuration": 1500,
+  "orientation": "auto",
+  "fullscreen": false,
+  "permissions": [
+    "VIBRATE",
+    "NETWORK_STATE",
+    "LOCATION"
+  ]
+}
