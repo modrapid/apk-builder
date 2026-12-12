@@ -1,0 +1,21 @@
+{
+  "appName": "TapTarget",
+  "packageId": "com.personal.taptarget",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "internetPermission": true,
+  "outputFormat": "aab",
+  "iconScale": 69,
+  "splashEnabled": false,
+  "splashColor": "#0f172a",
+  "splashDuration": 1500,
+  "orientation": "auto",
+  "fullscreen": false,
+  "permissions": [
+    "NETWORK_STATE",
+    "VIBRATE",
+    "LOCATION",
+    "RECORD_AUDIO",
+    "CAMERA"
+  ]
+}
