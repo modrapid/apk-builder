@@ -1,0 +1,17 @@
+{
+  "appName": "Nibuo",
+  "packageId": "com.nibuo.mapp",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "internetPermission": true,
+  "sourceType": "url",
+  "appUrl": "https://nibuo.com/",
+  "outputFormat": "apk",
+  "iconScale": 67,
+  "splashEnabled": false,
+  "splashColor": "#0f172a",
+  "splashDuration": 1500,
+  "orientation": "auto",
+  "fullscreen": false,
+  "permissions": []
+}
