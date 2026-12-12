@@ -1,0 +1,21 @@
+{
+  "appName": "Todome",
+  "packageId": "com.personal.newandroidapp",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "internetPermission": true,
+  "outputFormat": "apk",
+  "iconScale": 69,
+  "splashEnabled": true,
+  "splashColor": "#0f172a",
+  "splashDuration": 1000,
+  "orientation": "auto",
+  "fullscreen": true,
+  "permissions": [
+    "CAMERA",
+    "RECORD_AUDIO",
+    "LOCATION",
+    "VIBRATE",
+    "NETWORK_STATE"
+  ]
+}
