@@ -23,3 +23,9 @@ Import your private GitHub repository into Vercel and add these Environment Vari
 * `GITHUB_TOKEN`
 * `GITHUB_OWNER`
 * `GITHUB_REPO`
+
+## Link Mode (build an APK from a website link only)
+No code needed: open the **Link** tab, paste your website URL (e.g. `https://example.com`), set name / icon / splash / permissions in **Config**, then tap **Build**. The APK opens your link inside a native Android WebView.
+* Switch between **Website link** and **Code** any time from **Config → App source**.
+* `http://` links work too (cleartext is enabled automatically for them).
+* Links inside your own domain stay in the app; other domains open in the browser.
