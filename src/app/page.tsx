@@ -144,7 +144,6 @@ export default function ApkBuilderApp() {
   const [previewSrcDoc, setPreviewSrcDoc] = useState<string>('');
   const [previewFullScreen, setPreviewFullScreen] = useState<boolean>(false);
   const [previewErrors, setPreviewErrors] = useState<string[]>([]);
-  const [previewReloadKey, setPreviewReloadKey] = useState<number>(0);
 
   const [isTriggering, setIsTriggering] = useState<boolean>(false);
   const [buildId, setBuildId] = useState<string | null>(null);
@@ -1077,7 +1076,7 @@ export default function ApkBuilderApp() {
             <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-zinc-950 px-4 py-2.5">
               <span className="section-title"><Smartphone className="h-3.5 w-3.5" /> Live preview</span>
               <div className="flex items-center gap-2">
-                <button onClick={() => { buildLivePreview(); setPreviewReloadKey((k) => k + 1); }} className="btn btn-secondary btn-sm">
+                <button onClick={buildLivePreview} className="btn btn-secondary btn-sm">
                   <RefreshCw className="w-3.5 h-3.5" /> Reload
                 </button>
                 <button onClick={() => setPreviewFullScreen(!previewFullScreen)} aria-label="Toggle fullscreen preview" className="btn btn-secondary btn-sm !px-2">
@@ -1091,16 +1090,25 @@ export default function ApkBuilderApp() {
               </div>
             )}
             {isLinkMode ? (
-              linkCheck.url ? (
-                <>
-                  <p className="shrink-0 border-b border-white/[0.06] bg-zinc-900 px-4 py-2 text-[11px] text-zinc-400">
-                    Some sites block previews inside other pages. If it stays blank, use &quot;Open link&quot; in the first tab — the built APK is not affected.
-                  </p>
-                  <iframe key={linkCheck.url + previewReloadKey} title="App Live Preview" src={linkCheck.url} sandbox="allow-scripts allow-forms allow-modals allow-same-origin allow-popups" className="flex-1 w-full bg-white border-0" />
-                </>
-              ) : (
-                <div className="flex flex-1 items-center justify-center p-6 text-center text-sm text-zinc-400">Enter a website link in the first tab to preview it.</div>
-              )
+              <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center">
+                <Smartphone className="h-10 w-10 text-zinc-600" />
+                {linkCheck.url ? (
+                  <>
+                    <p className="text-sm text-zinc-300">Most websites do not allow being shown inside another page, so an in-app preview is not possible for link apps.</p>
+                    <p className="break-all font-mono text-xs text-emerald-400">{linkCheck.url}</p>
+                    <button
+                      type="button"
+                      onClick={() => window.open(linkCheck.url, '_blank', 'noopener,noreferrer')}
+                      className="btn btn-primary btn-md"
+                    >
+                      <ExternalLink className="h-4 w-4" /> Open link in browser
+                    </button>
+                    <p className="text-xs text-zinc-500">The built APK loads the link natively and is not affected.</p>
+                  </>
+                ) : (
+                  <p className="text-sm text-zinc-400">Enter a website link in the first tab first.</p>
+                )}
+              </div>
             ) : (
               <iframe title="App Live Preview" sandbox="allow-scripts allow-forms allow-modals" srcDoc={previewSrcDoc} className="flex-1 w-full bg-white border-0" />
             )}
@@ -1230,7 +1238,7 @@ export default function ApkBuilderApp() {
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm font-medium text-zinc-100">Launcher Icon</div>
-                  <div className="text-xs text-zinc-500">PNG (512x512 recommended)</div>
+                  <div className="text-xs text-zinc-500">Square PNG, 512x512+ (your image is used as-is, no added colour)</div>
                 </div>
                 <button onClick={() => iconUploadRef.current?.click()} className="btn btn-secondary btn-sm">Choose PNG</button>
                 <input ref={iconUploadRef} type="file" accept="image/png" className="hidden" onChange={handleIconUpload} />
@@ -1262,6 +1270,12 @@ export default function ApkBuilderApp() {
                         className="relative overflow-hidden mx-auto"
                         style={{ width: 72, height: 72, borderRadius: shape.radius, background: iconBg }}
                       >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={cfg.iconBase64}
+                          alt=""
+                          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(8px)', transform: 'scale(1.4)' }}
+                        />
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={cfg.iconBase64}
