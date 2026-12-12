@@ -1,0 +1,21 @@
+{
+  "appName": "TapTarget",
+  "packageId": "com.nibuo.taptarget",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "internetPermission": true,
+  "outputFormat": "apk",
+  "iconScale": 67,
+  "splashEnabled": false,
+  "splashColor": "#ffffff",
+  "splashDuration": 500,
+  "orientation": "auto",
+  "fullscreen": false,
+  "permissions": [
+    "NETWORK_STATE",
+    "VIBRATE",
+    "LOCATION",
+    "RECORD_AUDIO",
+    "CAMERA"
+  ]
+}
