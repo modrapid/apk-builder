@@ -10,11 +10,27 @@ export type SourceType = 'url' | 'code';
 export type Orientation = 'auto' | 'portrait' | 'landscape';
 
 export const PERMISSION_OPTIONS = [
-  { id: 'CAMERA', label: 'Camera', hint: 'Take photos / scan' },
-  { id: 'RECORD_AUDIO', label: 'Microphone', hint: 'Record audio' },
-  { id: 'LOCATION', label: 'Location', hint: 'GPS / geolocation' },
-  { id: 'VIBRATE', label: 'Vibration', hint: 'navigator.vibrate()' },
-  { id: 'NETWORK_STATE', label: 'Network state', hint: 'Detect online / offline' },
+  // ---- shown by default ----
+  { id: 'CAMERA', label: 'Camera', hint: 'Take photos / scan QR codes', featured: true },
+  { id: 'RECORD_AUDIO', label: 'Microphone', hint: 'Record audio / voice', featured: true },
+  { id: 'LOCATION', label: 'Location', hint: 'GPS / geolocation', featured: true },
+  { id: 'NOTIFICATIONS', label: 'Notifications', hint: 'Allow the app to post notifications', featured: true },
+  { id: 'FILES', label: 'Files & media', hint: 'Photos, videos, music and storage', featured: true },
+  { id: 'VIBRATE', label: 'Vibration', hint: 'navigator.vibrate()', featured: true },
+  // ---- under "See all" ----
+  { id: 'NETWORK_STATE', label: 'Network state', hint: 'Detect online / offline', featured: false },
+  { id: 'WIFI_STATE', label: 'Wi-Fi state', hint: 'See Wi-Fi connection info', featured: false },
+  { id: 'AUDIO_SETTINGS', label: 'Sound settings', hint: 'Change volume / audio mode', featured: false },
+  { id: 'BLUETOOTH', label: 'Bluetooth', hint: 'Connect to nearby devices', featured: false },
+  { id: 'CONTACTS', label: 'Contacts', hint: 'Read and write contacts', featured: false },
+  { id: 'CALENDAR', label: 'Calendar', hint: 'Read and write calendar events', featured: false },
+  { id: 'CALL_PHONE', label: 'Phone calls', hint: 'Start phone calls', featured: false },
+  { id: 'SEND_SMS', label: 'Send SMS', hint: 'Send text messages', featured: false },
+  { id: 'ACTIVITY', label: 'Physical activity', hint: 'Step counter / activity recognition', featured: false },
+  { id: 'NFC', label: 'NFC', hint: 'Read / write NFC tags', featured: false },
+  { id: 'BIOMETRIC', label: 'Biometrics', hint: 'Fingerprint / face unlock', featured: false },
+  { id: 'WAKE_LOCK', label: 'Keep awake', hint: 'Keep screen / CPU awake', featured: false },
+  { id: 'BOOT', label: 'Start on boot', hint: 'Run after the phone restarts', featured: false },
 ] as const;
 
 export type PermissionId = (typeof PERMISSION_OPTIONS)[number]['id'];
@@ -44,6 +60,9 @@ export interface ProjectConfig {
   /** 'url' = the app is built from a website link only (no code). Missing/'code' = classic HTML/CSS/JS project. */
   sourceType?: SourceType;
   appUrl?: string;
+  /** Version used by the last triggered build (drives the automatic version bump). */
+  lastBuiltVersionName?: string;
+  lastBuiltVersionCode?: number;
 }
 
 export interface ApkProject {
@@ -151,4 +170,11 @@ export function resolveAppUrl(raw: unknown): { url?: string; error?: string } {
     return { error: 'Link contains unsupported characters.' };
   }
   return { url: href };
+}
+
+/** "1.0.5" -> "1.0.6" (bumps the last number in the version; adds ".1" if there is none). */
+export function bumpVersionName(v: string): string {
+  const m = /^(.*?)(\d+)(\D*)$/.exec(v);
+  if (!m) return `${v || '1.0.0'}.1`;
+  return `${m[1]}${parseInt(m[2], 10) + 1}${m[3]}`;
 }
