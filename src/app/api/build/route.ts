@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyRequestAuth, getGitHubConfig } from '@/lib/auth';
 import {
   ProjectConfig, ProjectFile, validatePackageId, sanitizeRelativePath,
-  clampInt, isHexColor, PERMISSION_IDS,
+  clampInt, isHexColor, PERMISSION_IDS, resolveAppUrl,
   DEFAULT_ICON_SCALE, DEFAULT_SPLASH_COLOR, DEFAULT_SPLASH_DURATION,
 } from '@/lib/types';
 
@@ -27,13 +27,24 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'App Name must be 1-50 characters.' }, { status: 400 });
     }
 
-    if (!Array.isArray(files) || files.length === 0) {
-      return NextResponse.json({ error: 'Project has no files.' }, { status: 400 });
-    }
+    // Link mode: the APK is built from a website link only (no project files needed).
+    const isUrlMode = config.sourceType === 'url';
+    let appUrl = '';
+    if (isUrlMode) {
+      const resolved = resolveAppUrl(config.appUrl);
+      if (!resolved.url) {
+        return NextResponse.json({ error: resolved.error || 'Invalid website link.' }, { status: 400 });
+      }
+      appUrl = resolved.url;
+    } else {
+      if (!Array.isArray(files) || files.length === 0) {
+        return NextResponse.json({ error: 'Project has no files.' }, { status: 400 });
+      }
 
-    const hasIndex = files.some((f) => sanitizeRelativePath(f.path) === 'index.html');
-    if (!hasIndex) {
-      return NextResponse.json({ error: 'Project must contain an index.html file at the root.' }, { status: 400 });
+      const hasIndex = files.some((f) => sanitizeRelativePath(f.path) === 'index.html');
+      if (!hasIndex) {
+        return NextResponse.json({ error: 'Project must contain an index.html file at the root.' }, { status: 400 });
+      }
     }
 
     const { token, owner, repo } = getGitHubConfig();
@@ -97,7 +108,10 @@ export async function POST(req: NextRequest) {
       packageId: config.packageId.trim(),
       versionName: (config.versionName || '1.0.0').replace(/[^0-9a-zA-Z.-]/g, ''),
       versionCode: Math.max(1, Math.floor(Number(config.versionCode) || 1)),
-      internetPermission: Boolean(config.internetPermission),
+      // A link app cannot work without internet
+      internetPermission: isUrlMode ? true : Boolean(config.internetPermission),
+      sourceType: isUrlMode ? 'url' : 'code',
+      appUrl: isUrlMode ? appUrl : '',
       outputFormat,
       iconScale: clampInt(config.iconScale, 50, 100, DEFAULT_ICON_SCALE),
       splashEnabled: Boolean(config.splashEnabled),
@@ -116,7 +130,7 @@ export async function POST(req: NextRequest) {
       treeItems.push({ path: 'workspace/icon.png', mode: '100644', type: 'blob', sha: iconSha });
     }
 
-    for (const file of files) {
+    for (const file of isUrlMode ? [] : files) {
       const safePath = sanitizeRelativePath(file.path);
       if (!safePath) {
         return NextResponse.json({ error: `Unsafe file path detected: ${file.path}` }, { status: 400 });
