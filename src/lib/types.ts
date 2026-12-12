@@ -20,7 +20,7 @@ export const PERMISSION_OPTIONS = [
 export type PermissionId = (typeof PERMISSION_OPTIONS)[number]['id'];
 export const PERMISSION_IDS: string[] = PERMISSION_OPTIONS.map((p) => p.id);
 
-export const DEFAULT_ICON_SCALE = 69;
+export const DEFAULT_ICON_SCALE = 66;
 export const DEFAULT_SPLASH_COLOR = '#0f172a';
 export const DEFAULT_SPLASH_DURATION = 1500;
 
