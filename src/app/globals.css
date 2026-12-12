@@ -2,15 +2,34 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  color-scheme: dark;
-}
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
 
-body {
-  background-color: #09090b;
-  color: #f4f4f5;
-  overscroll-behavior-y: none;
-  -webkit-tap-highlight-color: transparent;
+  /* The app is a fixed full-screen shell. Locking the document stops the whole page
+     from scrolling (which used to push the header up and leave a gap above the keyboard). */
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  body {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    background-color: #09090b;
+    color: #f4f4f5;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button {
+    touch-action: manipulation;
+  }
 }
 
 textarea::-webkit-scrollbar {
@@ -25,6 +44,112 @@ textarea::-webkit-scrollbar-thumb {
 /* Respect phone gesture/nav bar area under the bottom navigation */
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* ───────── Design system ───────── */
+@layer components {
+  .card {
+    @apply rounded-2xl border border-white/[0.07] bg-zinc-900/70 p-4 shadow-[0_1px_0_0_rgba(255,255,255,0.03)_inset];
+  }
+  .section-title {
+    @apply flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400;
+  }
+  .field-label {
+    @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500;
+  }
+  .hint {
+    @apply text-xs leading-relaxed text-zinc-500;
+  }
+  .input {
+    @apply w-full rounded-xl border border-zinc-800 bg-zinc-950/80 px-3.5 py-2.5 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 focus:border-emerald-500/70 focus:ring-2 focus:ring-emerald-500/15;
+  }
+
+  .btn {
+    @apply inline-flex select-none items-center justify-center gap-2 rounded-xl text-sm font-semibold transition duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40;
+  }
+  .btn-primary {
+    @apply bg-emerald-500 text-zinc-950 shadow-[0_8px_24px_-10px_rgba(16,185,129,0.7)] hover:bg-emerald-400;
+  }
+  .btn-sky {
+    @apply bg-sky-500 text-zinc-950 shadow-[0_8px_24px_-10px_rgba(14,165,233,0.7)] hover:bg-sky-400;
+  }
+  .btn-secondary {
+    @apply border border-white/[0.08] bg-zinc-800/80 text-zinc-100 hover:bg-zinc-700/80;
+  }
+  .btn-ghost {
+    @apply text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-100;
+  }
+  .btn-danger {
+    @apply border border-rose-500/25 bg-rose-500/10 text-rose-300 hover:bg-rose-500/15;
+  }
+  .btn-md {
+    @apply px-4 py-2.5;
+  }
+  .btn-sm {
+    @apply rounded-lg px-3 py-1.5 text-xs;
+  }
+  .btn-lg {
+    @apply px-5 py-4 text-base;
+  }
+  .btn-icon {
+    @apply h-9 w-9 shrink-0 rounded-xl p-0;
+  }
+
+  .chip {
+    @apply inline-flex items-center rounded-md bg-zinc-800/80 px-2 py-0.5 text-[11px] font-medium text-zinc-300;
+  }
+  .chip-accent {
+    @apply bg-emerald-500/10 text-emerald-300;
+  }
+
+  /* selectable option tiles (segmented controls) */
+  .seg-on {
+    @apply border-emerald-500/70 bg-emerald-500/10 text-emerald-300 shadow-[0_0_0_3px_rgba(16,185,129,0.08)];
+  }
+  .seg-off {
+    @apply border-zinc-800 bg-zinc-950/60 text-zinc-400 hover:border-zinc-700;
+  }
+
+  /* iOS-style toggle (works on a real <input type="checkbox">) */
+  .switch {
+    @apply relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-700 transition-colors duration-200 checked:bg-emerald-500;
+  }
+  .switch::after {
+    content: '';
+    @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200;
+  }
+  .switch:checked::after {
+    transform: translateX(20px);
+  }
+  .switch:focus-visible {
+    @apply outline-none ring-2 ring-emerald-400/50;
+  }
+
+  input[type='range'].range {
+    @apply h-1.5 w-full cursor-pointer appearance-none rounded-full bg-zinc-800;
+  }
+  input[type='range'].range::-webkit-slider-thumb {
+    @apply h-5 w-5 appearance-none rounded-full border-2 border-emerald-300 bg-emerald-500 shadow;
+  }
+  input[type='range'].range::-moz-range-thumb {
+    @apply h-5 w-5 rounded-full border-2 border-emerald-300 bg-emerald-500 shadow;
+  }
+
+  .tab-btn {
+    @apply relative flex flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium text-zinc-500 transition-colors;
+  }
+  .tab-btn[data-active='true'] {
+    @apply text-emerald-400;
+  }
+  .tab-btn .tab-pill {
+    @apply flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-200;
+  }
+  .tab-btn[data-active='true'] .tab-pill {
+    @apply bg-emerald-500/15;
+  }
 }
 
 /* ───────── Code editor (textarea over a highlighted <pre>) ───────── */
