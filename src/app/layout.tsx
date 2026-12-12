@@ -17,12 +17,15 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   themeColor: '#09090b',
+  viewportFit: 'cover',
+  // When the on-screen keyboard opens, resize the layout instead of scrolling the whole page
+  interactiveWidget: 'resizes-content',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="dark">
-      <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-emerald-500/30">
+      <body className="bg-zinc-950 text-zinc-100 antialiased selection:bg-emerald-500/30">
         {children}
       </body>
     </html>
