@@ -1,0 +1,17 @@
+{
+  "appName": "Calculator",
+  "packageId": "com.nibuo.calculator",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "internetPermission": true,
+  "outputFormat": "apk",
+  "iconScale": 70,
+  "splashEnabled": false,
+  "splashColor": "#0f172a",
+  "splashDuration": 500,
+  "orientation": "auto",
+  "fullscreen": false,
+  "permissions": [
+    "VIBRATE"
+  ]
+}
