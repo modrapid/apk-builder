@@ -6,11 +6,11 @@ import {
   Code2, FolderOpen, Play, Settings, Hammer, Plus, Trash2, Upload,
   FileArchive, RefreshCw, Maximize2, Minimize2, CheckCircle2, XCircle,
   Loader2, Download, Lock, ExternalLink, Image as ImageIcon, Save,
-  Copy, History as HistoryIcon, PackageOpen, X, ChevronDown, LogOut, Palette, Smartphone, Layers, ShieldCheck, Info, Wrench,
+  Copy, History as HistoryIcon, PackageOpen, X, ChevronDown, LogOut, Palette, Smartphone, Layers, ShieldCheck, Info, Wrench, Link2,
 } from 'lucide-react';
 import {
   ApkProject, ProjectFile, ProjectConfig, BuildStatusResponse, BuildMeta, HistoryItem,
-  OutputFormat, Orientation, PERMISSION_OPTIONS,
+  OutputFormat, Orientation, SourceType, PERMISSION_OPTIONS, resolveAppUrl,
   DEFAULT_ICON_SCALE, DEFAULT_SPLASH_COLOR, DEFAULT_SPLASH_DURATION,
   validatePackageId, sanitizeRelativePath,
 } from '@/lib/types';
@@ -79,6 +79,8 @@ const defaultConfig = (appName: string): ProjectConfig => ({
   orientation: 'auto',
   fullscreen: false,
   permissions: [],
+  sourceType: 'url',
+  appUrl: '',
 });
 
 /** Merge a possibly-partial / untrusted config (e.g. from an imported ZIP) with safe defaults. */
@@ -100,6 +102,9 @@ function normalizeConfig(raw: Partial<ProjectConfig> | undefined, fallbackName: 
     orientation: raw.orientation === 'portrait' || raw.orientation === 'landscape' ? raw.orientation : 'auto',
     fullscreen: Boolean(raw.fullscreen),
     permissions: Array.isArray(raw.permissions) ? raw.permissions.filter((x): x is string => typeof x === 'string') : [],
+    // projects saved before link mode existed (no sourceType) stay code projects
+    sourceType: raw.sourceType === 'url' ? 'url' : 'code',
+    appUrl: typeof raw.appUrl === 'string' ? raw.appUrl.slice(0, 2000) : '',
   };
 }
 
@@ -139,6 +144,7 @@ export default function ApkBuilderApp() {
   const [previewSrcDoc, setPreviewSrcDoc] = useState<string>('');
   const [previewFullScreen, setPreviewFullScreen] = useState<boolean>(false);
   const [previewErrors, setPreviewErrors] = useState<string[]>([]);
+  const [previewReloadKey, setPreviewReloadKey] = useState<number>(0);
 
   const [isTriggering, setIsTriggering] = useState<boolean>(false);
   const [buildId, setBuildId] = useState<string | null>(null);
@@ -149,6 +155,8 @@ export default function ApkBuilderApp() {
   const [showNewProject, setShowNewProject] = useState<boolean>(false);
   const [newProjectName, setNewProjectName] = useState<string>('New Android App');
   const [newProjectTemplate, setNewProjectTemplate] = useState<string>('counter');
+  const [newProjectSource, setNewProjectSource] = useState<SourceType>('url');
+  const [newProjectUrl, setNewProjectUrl] = useState<string>('');
 
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState<boolean>(false);
@@ -264,6 +272,8 @@ export default function ApkBuilderApp() {
         versionCode: 1,
         internetPermission: true,
         buildType: 'debug',
+        sourceType: 'url',
+        appUrl: '',
       },
       files: cloneTemplateFiles('counter'),
     };
@@ -368,11 +378,17 @@ export default function ApkBuilderApp() {
 
   const createProject = () => {
     const name = newProjectName.trim().slice(0, 50) || 'New Android App';
+    let appUrl = '';
+    if (newProjectSource === 'url' && newProjectUrl.trim()) {
+      const r = resolveAppUrl(newProjectUrl);
+      if (!r.url) return showToast(r.error || 'Invalid link');
+      appUrl = r.url;
+    }
     const newProj: ApkProject = {
       id: 'proj-' + Date.now(),
       updatedAt: Date.now(),
-      config: defaultConfig(name),
-      files: cloneTemplateFiles(newProjectTemplate),
+      config: { ...defaultConfig(name), sourceType: newProjectSource, appUrl },
+      files: cloneTemplateFiles(newProjectSource === 'url' ? 'counter' : newProjectTemplate),
     };
     saveProjectsToStorage([newProj, ...projects]);
     setActiveProjectId(newProj.id);
@@ -551,6 +567,17 @@ export default function ApkBuilderApp() {
       showToast('Enter an app name before building');
       return;
     }
+    const isLink = project.config.sourceType === 'url';
+    let buildConfig: ProjectConfig = project.config;
+    if (isLink) {
+      const r = resolveAppUrl(project.config.appUrl);
+      if (!r.url) {
+        setActiveTab('editor');
+        showToast(r.error || 'Enter your website link first');
+        return;
+      }
+      buildConfig = { ...project.config, appUrl: r.url, internetPermission: true };
+    }
     const fmt: OutputFormat = project.config.outputFormat === 'aab' ? 'aab' : 'apk';
     if (fmt === 'aab' && project.config.buildType !== 'release') {
       setActiveTab('settings');
@@ -567,7 +594,7 @@ export default function ApkBuilderApp() {
       const res = await fetch('/api/build', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-app-password': password },
-        body: JSON.stringify({ config: project.config, files: project.files }),
+        body: JSON.stringify({ config: buildConfig, files: isLink ? [] : project.files }),
       });
 
       const data = await res.json();
@@ -765,6 +792,8 @@ export default function ApkBuilderApp() {
   const splashDuration = cfg.splashDuration ?? DEFAULT_SPLASH_DURATION;
   const orientation: Orientation = cfg.orientation ?? 'auto';
   const permissions: string[] = cfg.permissions ?? [];
+  const isLinkMode = cfg.sourceType === 'url';
+  const linkCheck = resolveAppUrl(cfg.appUrl);
   const isBuilding = isTriggering || buildStatus?.status === 'in_progress' || buildStatus?.status === 'queued';
 
   return (
@@ -802,6 +831,8 @@ export default function ApkBuilderApp() {
               onClick={() => {
                 setNewProjectName('New Android App');
                 setNewProjectTemplate('counter');
+                setNewProjectSource('url');
+                setNewProjectUrl('');
                 setShowNewProject(true);
               }}
               aria-label="New project"
@@ -850,6 +881,34 @@ export default function ApkBuilderApp() {
               />
             </div>
             <div>
+              <div className="field-label">App source</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setNewProjectSource('url')} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${newProjectSource === 'url' ? 'seg-on' : 'seg-off'}`}>
+                  🔗 Website link
+                </button>
+                <button type="button" onClick={() => setNewProjectSource('code')} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${newProjectSource === 'code' ? 'seg-on' : 'seg-off'}`}>
+                  &lt;/&gt; Code
+                </button>
+              </div>
+            </div>
+            {newProjectSource === 'url' && (
+              <div>
+                <label className="field-label">Website link</label>
+                <input
+                  type="url"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={newProjectUrl}
+                  onChange={(e) => setNewProjectUrl(e.target.value)}
+                  placeholder="https://example.com"
+                  className="input !text-base"
+                />
+              </div>
+            )}
+            {newProjectSource === 'code' && (
+            <div>
               <div className="field-label">Template</div>
               <div className="space-y-2">
                 {TEMPLATES.map((t) => (
@@ -868,6 +927,7 @@ export default function ApkBuilderApp() {
                 ))}
               </div>
             </div>
+            )}
             <button onClick={createProject} className="btn btn-primary btn-lg w-full">
               Create project
             </button>
@@ -876,7 +936,51 @@ export default function ApkBuilderApp() {
       )}
 
       <main className="flex-1 overflow-y-auto">
-        {activeTab === 'editor' && (
+        {activeTab === 'editor' && isLinkMode && (
+          <div className="space-y-4 p-4 pb-10">
+            <div className="card space-y-4">
+              <h2 className="section-title"><Link2 className="h-3.5 w-3.5" /> Website link</h2>
+              <div>
+                <label className="field-label">App URL</label>
+                <input
+                  type="url"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={cfg.appUrl ?? ''}
+                  onChange={(e) => setConfig({ appUrl: e.target.value })}
+                  placeholder="https://example.com"
+                  className="input !text-base"
+                />
+                {(cfg.appUrl ?? '').trim() && linkCheck.error && (
+                  <p className="mt-1.5 text-xs text-rose-400">{linkCheck.error}</p>
+                )}
+                {linkCheck.url && (
+                  <p className="mt-1.5 break-all font-mono text-[11px] text-emerald-400">{linkCheck.url}</p>
+                )}
+              </div>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                No code needed. The APK opens this link inside a native Android app. Set the name, icon, splash screen and permissions in the Config tab, then tap Build.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={!linkCheck.url}
+                  onClick={() => linkCheck.url && window.open(linkCheck.url, '_blank', 'noopener,noreferrer')}
+                  className="btn btn-secondary btn-md disabled:opacity-40"
+                >
+                  <ExternalLink className="h-4 w-4" /> Open link
+                </button>
+                <button type="button" onClick={() => setActiveTab('build')} className="btn btn-primary btn-md">
+                  <Hammer className="h-4 w-4" /> Go to Build
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'editor' && !isLinkMode && (
           <div className="flex flex-col h-full">
             <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] bg-zinc-950 px-3 py-2">
               {currentProject.files.filter((f) => !f.isBinary).map((f) => (
@@ -912,7 +1016,17 @@ export default function ApkBuilderApp() {
           </div>
         )}
 
-        {activeTab === 'files' && (
+        {activeTab === 'files' && isLinkMode && (
+          <div className="p-4">
+            <div className="card space-y-3 text-center">
+              <FolderOpen className="mx-auto h-8 w-8 text-zinc-600" />
+              <p className="text-sm text-zinc-300">Link mode needs no files.</p>
+              <p className="text-xs text-zinc-500">Switch the app source to Code in the Config tab if you want to build from HTML/CSS/JS files.</p>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'files' && !isLinkMode && (
           <div className="p-4 space-y-4">
             <div className="grid grid-cols-2 gap-2">
               <button onClick={handleCreateFile} className="card flex flex-col items-center justify-center gap-2 !p-4 text-xs font-medium text-zinc-200 transition active:scale-[0.98] hover:border-white/15">
@@ -963,7 +1077,7 @@ export default function ApkBuilderApp() {
             <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-zinc-950 px-4 py-2.5">
               <span className="section-title"><Smartphone className="h-3.5 w-3.5" /> Live preview</span>
               <div className="flex items-center gap-2">
-                <button onClick={buildLivePreview} className="btn btn-secondary btn-sm">
+                <button onClick={() => { buildLivePreview(); setPreviewReloadKey((k) => k + 1); }} className="btn btn-secondary btn-sm">
                   <RefreshCw className="w-3.5 h-3.5" /> Reload
                 </button>
                 <button onClick={() => setPreviewFullScreen(!previewFullScreen)} aria-label="Toggle fullscreen preview" className="btn btn-secondary btn-sm !px-2">
@@ -976,12 +1090,39 @@ export default function ApkBuilderApp() {
                 {previewErrors.map((err, i) => <div key={i}>Runtime Error: {err}</div>)}
               </div>
             )}
-            <iframe title="App Live Preview" sandbox="allow-scripts allow-forms allow-modals" srcDoc={previewSrcDoc} className="flex-1 w-full bg-white border-0" />
+            {isLinkMode ? (
+              linkCheck.url ? (
+                <>
+                  <p className="shrink-0 border-b border-white/[0.06] bg-zinc-900 px-4 py-2 text-[11px] text-zinc-400">
+                    Some sites block previews inside other pages. If it stays blank, use &quot;Open link&quot; in the first tab — the built APK is not affected.
+                  </p>
+                  <iframe key={linkCheck.url + previewReloadKey} title="App Live Preview" src={linkCheck.url} sandbox="allow-scripts allow-forms allow-modals allow-same-origin allow-popups" className="flex-1 w-full bg-white border-0" />
+                </>
+              ) : (
+                <div className="flex flex-1 items-center justify-center p-6 text-center text-sm text-zinc-400">Enter a website link in the first tab to preview it.</div>
+              )
+            ) : (
+              <iframe title="App Live Preview" sandbox="allow-scripts allow-forms allow-modals" srcDoc={previewSrcDoc} className="flex-1 w-full bg-white border-0" />
+            )}
           </div>
         )}
 
         {activeTab === 'settings' && (
           <div className="p-4 space-y-4 pb-10">
+            <div className="card space-y-3">
+              <h2 className="section-title"><Link2 className="h-3.5 w-3.5" /> App source</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setConfig({ sourceType: 'url' })} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${isLinkMode ? 'seg-on' : 'seg-off'}`}>
+                  🔗 Website link
+                </button>
+                <button type="button" onClick={() => setConfig({ sourceType: 'code' })} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${!isLinkMode ? 'seg-on' : 'seg-off'}`}>
+                  &lt;/&gt; Code
+                </button>
+              </div>
+              <p className="text-xs text-zinc-500">
+                {isLinkMode ? 'The APK is built from your website link only.' : 'The APK is built from your project files (HTML/CSS/JS).'}
+              </p>
+            </div>
             <div className="card space-y-4">
               <h2 className="section-title"><Info className="h-3.5 w-3.5" /> Android App Metadata</h2>
               <div>
@@ -1293,6 +1434,7 @@ export default function ApkBuilderApp() {
                   <span className="chip">v{cfg.versionName} ({cfg.versionCode})</span>
                   <span className="chip">{cfg.buildType === 'release' ? 'Signed Release' : 'Debug'}</span>
                   <span className="chip chip-accent uppercase">{outputFormat}</span>
+                  {isLinkMode && <span className="chip">🔗 {linkCheck.url ? new URL(linkCheck.url).hostname : 'no link'}</span>}
                 </div>
               </div>
               <button
@@ -1472,7 +1614,7 @@ export default function ApkBuilderApp() {
       {!keyboardOpen && (
         <nav className="grid shrink-0 grid-cols-5 border-t border-white/[0.06] bg-zinc-950/90 pb-safe backdrop-blur-xl">
           {[
-            { id: 'editor', label: 'Code', icon: Code2 },
+            { id: 'editor', label: isLinkMode ? 'Link' : 'Code', icon: isLinkMode ? Link2 : Code2 },
             { id: 'files', label: 'Files', icon: FolderOpen },
             { id: 'preview', label: 'Preview', icon: Play },
             { id: 'settings', label: 'Config', icon: Settings },
