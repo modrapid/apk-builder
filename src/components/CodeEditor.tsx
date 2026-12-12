@@ -276,13 +276,13 @@ export default function CodeEditor({ fileKey, value, lang, onChange }: Props) {
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      <div className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900/60 border-b border-zinc-800 shrink-0">
+      <div className="flex shrink-0 items-center gap-1.5 border-b border-white/[0.06] bg-zinc-950 px-3 py-1.5">
         <button
           type="button"
           onClick={undo}
           disabled={!canUndo}
           aria-label="Undo"
-          className="p-2 rounded-lg bg-zinc-800 text-zinc-200 disabled:opacity-30"
+          className="btn btn-secondary btn-icon"
         >
           <Undo2 className="w-4 h-4" />
         </button>
@@ -291,7 +291,7 @@ export default function CodeEditor({ fileKey, value, lang, onChange }: Props) {
           onClick={redo}
           disabled={!canRedo}
           aria-label="Redo"
-          className="p-2 rounded-lg bg-zinc-800 text-zinc-200 disabled:opacity-30"
+          className="btn btn-secondary btn-icon"
         >
           <Redo2 className="w-4 h-4" />
         </button>
@@ -299,15 +299,15 @@ export default function CodeEditor({ fileKey, value, lang, onChange }: Props) {
           type="button"
           onClick={() => setFindOpen((v) => !v)}
           aria-label="Find and replace"
-          className={`p-2 rounded-lg ${findOpen ? 'bg-emerald-500 text-zinc-950' : 'bg-zinc-800 text-zinc-200'}`}
+          className={`btn btn-icon ${findOpen ? 'btn-primary' : 'btn-secondary'}`}
         >
           <Search className="w-4 h-4" />
         </button>
-        <span className="ml-auto text-[11px] text-zinc-500 font-mono">{lineCount} lines</span>
+        <span className="ml-auto font-mono text-[11px] text-zinc-500">{lineCount} lines</span>
       </div>
 
       {findOpen && (
-        <div className="px-3 py-2 space-y-2 bg-zinc-900 border-b border-zinc-800 shrink-0">
+        <div className="shrink-0 space-y-2 border-b border-white/[0.06] bg-zinc-900/80 px-3 py-2.5">
           <div className="flex items-center gap-1.5">
             <input
               value={query}
@@ -316,18 +316,18 @@ export default function CodeEditor({ fileKey, value, lang, onChange }: Props) {
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
-              className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm outline-none focus:border-emerald-500"
+              className="input min-w-0 flex-1 !py-2"
             />
             <span className="text-[11px] text-zinc-400 font-mono w-12 text-center shrink-0">
               {query ? `${matches.length === 0 ? 0 : curIdx + 1}/${matches.length}` : ''}
             </span>
-            <button type="button" onClick={() => goTo(curIdx - 1)} aria-label="Previous match" className="p-2 rounded-lg bg-zinc-800 text-zinc-200">
+            <button type="button" onClick={() => goTo(curIdx - 1)} aria-label="Previous match" className="btn btn-secondary btn-icon">
               <ChevronUp className="w-4 h-4" />
             </button>
-            <button type="button" onClick={() => goTo(curIdx + 1)} aria-label="Next match" className="p-2 rounded-lg bg-zinc-800 text-zinc-200">
+            <button type="button" onClick={() => goTo(curIdx + 1)} aria-label="Next match" className="btn btn-secondary btn-icon">
               <ChevronDown className="w-4 h-4" />
             </button>
-            <button type="button" onClick={() => setFindOpen(false)} aria-label="Close find" className="p-2 rounded-lg bg-zinc-800 text-zinc-400">
+            <button type="button" onClick={() => setFindOpen(false)} aria-label="Close find" className="btn btn-secondary btn-icon">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -339,20 +339,20 @@ export default function CodeEditor({ fileKey, value, lang, onChange }: Props) {
               autoCapitalize="off"
               autoCorrect="off"
               spellCheck={false}
-              className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-sm outline-none focus:border-emerald-500"
+              className="input min-w-0 flex-1 !py-2"
             />
             <button
               type="button"
               onClick={() => setCaseSensitive((v) => !v)}
               aria-label="Match case"
-              className={`p-2 rounded-lg ${caseSensitive ? 'bg-emerald-500 text-zinc-950' : 'bg-zinc-800 text-zinc-300'}`}
+              className={`btn btn-icon ${caseSensitive ? 'btn-primary' : 'btn-secondary'}`}
             >
               <CaseSensitive className="w-4 h-4" />
             </button>
-            <button type="button" onClick={replaceCurrent} disabled={matches.length === 0} className="px-3 py-2 rounded-lg bg-zinc-800 text-xs font-semibold disabled:opacity-30">
+            <button type="button" onClick={replaceCurrent} disabled={matches.length === 0} className="btn btn-secondary btn-sm !h-9">
               Replace
             </button>
-            <button type="button" onClick={replaceAll} disabled={matches.length === 0} className="px-3 py-2 rounded-lg bg-zinc-800 text-xs font-semibold disabled:opacity-30">
+            <button type="button" onClick={replaceAll} disabled={matches.length === 0} className="btn btn-secondary btn-sm !h-9">
               All
             </button>
           </div>
