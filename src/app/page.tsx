@@ -76,20 +76,24 @@ const STARTER_CSS = `/* This CSS is added to every page of your website inside t
 `;
 
 const STARTER_JS = `// This JavaScript runs on every page of your website after it loads.
-// You can change the page, add features, call your own APIs, anything a web page can do.
+// Anything a web page can do works here: change the page, add features, call your own APIs.
 //
-// Helpers for the Android app (window.ZappegApp):
-//   ZappegApp.toast("Hello")         show a short message
-//   ZappegApp.share("text or link")  open the share sheet
-//   ZappegApp.openExternal(url)      open a link in the phone's browser
-//   ZappegApp.copy("text")           copy text to the clipboard
-//   ZappegApp.vibrate(40)            vibrate for 40 ms
-//   ZappegApp.reload()               reload the page
-//   ZappegApp.exit()                 close the app
-//   ZappegApp.version()              the app's version name
+// Native helpers (window.ZappegApp, only for pages of your own website):
+//   ZappegApp.toast("Hello")             short message
+//   ZappegApp.share("text or link")      share sheet
+//   ZappegApp.openExternal(url)          open a link in the phone's browser
+//   ZappegApp.copy("text")               copy to the clipboard
+//   ZappegApp.vibrate(40)                vibrate (ms)  (navigator.vibrate works too)
+//   ZappegApp.setFullscreen(true)        hide / show the system bars
+//   ZappegApp.setOrientation("landscape")  "portrait" | "landscape" | "auto"
+//   ZappegApp.keepScreenOn(true)         stop the screen from sleeping
+//   ZappegApp.setStatusBarColor("#101010")
+//   ZappegApp.hasPermission("android.permission.CAMERA")
+//   ZappegApp.requestPermission("android.permission.CAMERA")
+//   ZappegApp.reload()  ZappegApp.exit()  ZappegApp.version()
 //
-// Example:
-// document.title = 'My App';
+// Take over the Android back button:
+// document.addEventListener('zappegback', (e) => { if (menuIsOpen) { closeMenu(); e.preventDefault(); } });
 `;
 
 const defaultConfig = (appName: string): ProjectConfig => ({
@@ -715,18 +719,18 @@ export default function ApkBuilderApp() {
     const isLink = isLinkSource(project.config);
     const isBoth = project.config.sourceType === 'both';
     let buildConfig: ProjectConfig = project.config;
+    const uiCheck = sanitizeUiConfig(project.config);
+    if (!uiCheck.ui) {
+      setCfgTab(/^Permissions/.test(uiCheck.error || '') ? 'access' : 'ads');
+      setActiveTab('settings');
+      showToast(uiCheck.error || 'Check the app settings');
+      return;
+    }
     if (isLink) {
       const r = resolveAppUrl(project.config.appUrl);
       if (!r.url) {
         setActiveTab('editor');
         showToast(r.error || 'Enter your website link first');
-        return;
-      }
-      const uiCheck = sanitizeUiConfig(project.config);
-      if (!uiCheck.ui) {
-        setCfgTab('ads');
-        setActiveTab('settings');
-        showToast(uiCheck.error || 'Check the app settings');
         return;
       }
       buildConfig = { ...project.config, appUrl: r.url, internetPermission: true };
@@ -747,7 +751,7 @@ export default function ApkBuilderApp() {
       const res = await fetch('/api/build', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-app-password': password },
-        body: JSON.stringify({ config: buildConfig, files: isBoth ? project.files.filter((f) => /\.(css|js)$/i.test(f.path)) : isLink ? [] : project.files }),
+        body: JSON.stringify({ config: buildConfig, files: isBoth ? project.files.filter((f) => /\.(css|js)$/i.test(f.path) || f.path === 'offline.html') : isLink ? [] : project.files }),
       });
 
       const data = await res.json();
@@ -956,7 +960,7 @@ export default function ApkBuilderApp() {
   const isLinkMode = isLinkSource(cfg);
   const isBothMode = cfg.sourceType === 'both';
   const isLinkOnly = cfg.sourceType === 'url';
-  const cfgTabNow: CfgTab = cfgTab === 'ads' && !isLinkMode ? 'app' : cfgTab;
+  const cfgTabNow: CfgTab = cfgTab;
   const ads: AdItem[] = cfg.ads ?? [];
   const updateAd = (id: string, patch: Partial<AdItem>) => setConfig({ ads: ads.map((a) => (a.id === id ? { ...a, ...patch } : a)) });
   const addAd = (type: AdType) => {
@@ -1471,7 +1475,7 @@ export default function ApkBuilderApp() {
                   { id: 'app', label: 'App', Icon: Info },
                   { id: 'look', label: 'Look', Icon: Palette },
                   { id: 'access', label: 'Access', Icon: ShieldCheck },
-                  ...(isLinkMode ? [{ id: 'ads', label: 'Ads', Icon: Zap }] : []),
+                  { id: 'ads', label: 'Ads', Icon: Zap },
                   { id: 'more', label: 'More', Icon: Settings },
                 ] as { id: CfgTab; label: string; Icon: typeof Info }[]).map(({ id, label, Icon }) => (
                   <button
@@ -1780,9 +1784,32 @@ export default function ApkBuilderApp() {
               >
                 {showAllPerms ? 'Show less' : `See all (${PERMISSION_OPTIONS.length})`}
               </button>
+              <div className="rounded-xl bg-zinc-800/50 p-3 text-xs leading-relaxed text-zinc-400">
+                Always on: vibration, network state and keep-awake. {!isLinkOnly && 'Camera, microphone, location and notifications used in your code are detected automatically.'} The app asks the user at the moment your code needs a permission.
+              </div>
+              <div>
+                <label className="field-label">Other Android permissions</label>
+                <textarea
+                  value={cfg.customPermissions ?? ''}
+                  onChange={(e) => setConfig({ customPermissions: e.target.value })}
+                  rows={3}
+                  spellCheck={false}
+                  autoCapitalize="characters"
+                  placeholder={'READ_CONTACTS\nBLUETOOTH_CONNECT'}
+                  className="input font-mono text-xs"
+                />
+                <p className="mt-1.5 text-xs text-zinc-500">One per line. Any android.permission name. Your code can ask for them with ZappegApp.requestPermission(&quot;android.permission.NAME&quot;).</p>
+              </div>
                         </Section>
 
-            <Section id="behaviour" show={cfgTabNow === 'access' && isLinkMode} open={Boolean(openSections['behaviour'])} onToggle={toggleSection} icon={<Wrench className="h-3.5 w-3.5" />} title="App behaviour" summary={cfg.pullToRefresh ? 'Refresh on' : 'Default'}>
+            <Section id="behaviour" show={cfgTabNow === 'access'} open={Boolean(openSections['behaviour'])} onToggle={toggleSection} icon={<Wrench className="h-3.5 w-3.5" />} title="App behaviour" summary={cfg.protectText !== false ? 'Text protected' : 'Default'}>
+              <label className="flex items-center justify-between">
+                <div className="pr-3">
+                  <div className="text-sm font-medium text-zinc-100">Protect UI text</div>
+                  <div className="text-xs text-zinc-500">Long-press does not select buttons, titles and menus. Inputs, paragraphs, code and anything you mark with class &quot;selectable&quot; stay copyable. Your own CSS always wins.</div>
+                </div>
+                <input type="checkbox" checked={cfg.protectText !== false} onChange={(e) => setConfig({ protectText: e.target.checked })} className="switch" />
+              </label>
               <label className="flex items-center justify-between">
                 <div>
                   <div className="text-sm font-medium text-zinc-100">Loading bar</div>
@@ -1797,13 +1824,25 @@ export default function ApkBuilderApp() {
                 </div>
                 <input type="checkbox" checked={Boolean(cfg.pullToRefresh)} onChange={(e) => setConfig({ pullToRefresh: e.target.checked })} className="switch" />
               </label>
-              <label className="flex items-center justify-between">
-                <div className="pr-3">
-                  <div className="text-sm font-medium text-zinc-100">Open other websites in browser</div>
-                  <div className="text-xs text-zinc-500">Links to other domains leave the app</div>
-                </div>
-                <input type="checkbox" checked={cfg.externalInBrowser !== false} onChange={(e) => setConfig({ externalInBrowser: e.target.checked })} className="switch" />
-              </label>
+              {isLinkMode && (
+                <>
+                  <label className="flex items-center justify-between">
+                    <div className="pr-3">
+                      <div className="text-sm font-medium text-zinc-100">Open other websites in browser</div>
+                      <div className="text-xs text-zinc-500">Links to other domains leave the app</div>
+                    </div>
+                    <input type="checkbox" checked={cfg.externalInBrowser !== false} onChange={(e) => setConfig({ externalInBrowser: e.target.checked })} className="switch" />
+                  </label>
+                  <div>
+                    <label className="field-label">When the website cannot load</label>
+                    <select value={cfg.offlinePage === 'android' ? 'android' : 'app'} onChange={(e) => setConfig({ offlinePage: e.target.value as 'app' | 'android' })} className="input">
+                      <option value="app">Show an app-style offline screen</option>
+                      <option value="android">Show Android&apos;s own error page</option>
+                    </select>
+                    {isBothMode && <p className="mt-1.5 text-xs text-zinc-500">Add a file named offline.html to your project to design this screen yourself (window.ZAPPEG_URL is the address that failed).</p>}
+                  </div>
+                </>
+              )}
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm font-medium text-zinc-100">Loading colour</div>
@@ -1813,7 +1852,7 @@ export default function ApkBuilderApp() {
               </div>
             </Section>
 
-            <Section id="ads" show={cfgTabNow === 'ads' && isLinkMode} open={Boolean(openSections['ads'])} onToggle={toggleSection} icon={<Zap className="h-3.5 w-3.5" />} title="Ad manager" summary={`${ads.length} ad${ads.length === 1 ? '' : 's'}`}>
+            <Section id="ads" show={cfgTabNow === 'ads'} open={Boolean(openSections['ads'])} onToggle={toggleSection} icon={<Zap className="h-3.5 w-3.5" />} title="Ad manager" summary={`${ads.length} ad${ads.length === 1 ? '' : 's'}`}>
               {ads.some((a) => a.enabled && a.type.startsWith('admob')) && (
                 <div>
                   <label className="field-label">AdMob App ID</label>
