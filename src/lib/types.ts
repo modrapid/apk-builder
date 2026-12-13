@@ -6,19 +6,72 @@ export interface ProjectFile {
 }
 
 export type OutputFormat = 'apk' | 'aab';
-export type SourceType = 'url' | 'code';
+export type SourceType = 'url' | 'code' | 'both';
 export type Orientation = 'auto' | 'portrait' | 'landscape';
 
-export interface MenuItem {
-  label: string;
-  icon: string;
-  url: string;
+export type AdType = 'admob_banner' | 'admob_interstitial' | 'html' | 'image';
+export type AdPlacement = 'top' | 'bottom' | 'popup' | 'inpage';
+export type AdTrigger = 'open' | 'pages';
+export type AdPosition = 'before' | 'after' | 'start' | 'end';
+
+export interface AdItem {
+  id: string;
+  name: string;
+  enabled: boolean;
+  type: AdType;
+  unitId: string; // AdMob types only (empty = Google test ad)
+  html: string; // html type
+  imageUrl: string; // image type
+  clickUrl: string; // image type
+  placement: AdPlacement; // banner-like ads: top | bottom | popup | inpage
+  heightDp: number; // banner / popup height
+  closable: boolean; // banner: show a close (x) button
+  trigger: AdTrigger; // popup + full-screen: on app open, or every N pages
+  every: number;
+  delaySec: number;
+  maxPerSession: number; // 0 = unlimited
+  closeDelaySec: number; // popup: seconds before the close button appears
+  selector: string; // inpage: CSS selector
+  position: AdPosition; // inpage: where relative to the selector
+  urlContains: string; // optional: only on pages whose address contains this text
 }
 
-export const MENU_ICONS = ['🏠', '🔍', '❤️', '👤', '⭐', '🛒', '🔔', '✉️', '⚙️', '📰', '🎮', '📷', '🎵', '📍', 'ℹ️', '☰'] as const;
-export const MAX_MENU_ITEMS = 5;
+export const AD_TYPE_LABELS: Record<AdType, string> = {
+  admob_banner: 'AdMob banner',
+  admob_interstitial: 'AdMob full-screen',
+  html: 'Custom HTML / script ad',
+  image: 'Image ad',
+};
+export const MAX_ADS = 50;
+export const MAX_AD_HTML = 10000;
 export const MAX_CUSTOM_CODE = 20000;
-export const DEFAULT_UI_ACCENT = '#2563eb';
+export const DEFAULT_UI_ACCENT = '#10b981';
+
+export function newAd(type: AdType): AdItem {
+  const banner = type === 'admob_banner' || type === 'html' || type === 'image';
+  return {
+    id: 'ad' + Math.random().toString(36).slice(2, 8),
+    name: AD_TYPE_LABELS[type],
+    enabled: true,
+    type,
+    unitId: '',
+    html: '',
+    imageUrl: '',
+    clickUrl: '',
+    placement: banner ? 'bottom' : 'popup',
+    heightDp: type === 'html' || type === 'image' ? 60 : 50,
+    closable: false,
+    trigger: 'pages',
+    every: 5,
+    delaySec: 3,
+    maxPerSession: 3,
+    closeDelaySec: 3,
+    selector: 'body',
+    position: 'end',
+    urlContains: '',
+  };
+}
+
 /** Google's public AdMob test IDs (safe to click, never earn money). */
 export const TEST_ADMOB = {
   appId: 'ca-app-pub-3940256099942544~3347511713',
@@ -74,26 +127,19 @@ export interface ProjectConfig {
   orientation?: Orientation;
   fullscreen?: boolean;
   permissions?: string[];
-  /** 'url' = the app is built from a website link only (no code). Missing/'code' = classic HTML/CSS/JS project. */
+  /** 'url' = website link only, 'both' = website link + your own CSS/JS code injected into it, missing/'code' = classic HTML/CSS/JS project. */
   sourceType?: SourceType;
   appUrl?: string;
   /** Version used by the last triggered build (drives the automatic version bump). */
   lastBuiltVersionName?: string;
   lastBuiltVersionCode?: number;
-  // --- link-mode extras (native menu, ads, behaviour). Ignored in code mode. ---
-  menuEnabled?: boolean;
-  menuItems?: MenuItem[];
+  // --- link / link+code extras (ignored in code mode) ---
   pullToRefresh?: boolean;
   loadingBar?: boolean;
   externalInBrowser?: boolean;
-  adsEnabled?: boolean;
-  adsAppId?: string;
-  adsBannerId?: string;
-  adsInterstitialId?: string;
-  adsInterstitialEvery?: number;
-  customCss?: string;
-  customJs?: string;
   uiAccent?: string;
+  adsAppId?: string;
+  ads?: AdItem[];
 }
 
 export interface ApkProject {
@@ -211,110 +257,113 @@ export function bumpVersionName(v: string): string {
 }
 
 export interface UiSettings {
-  menuEnabled: boolean;
-  menuItems: MenuItem[];
   pullToRefresh: boolean;
   loadingBar: boolean;
   externalInBrowser: boolean;
-  adsEnabled: boolean;
+  uiAccent: string;
   adsTestMode: boolean;
   adsAppId: string;
-  adsBannerId: string;
-  adsInterstitialId: string;
-  adsInterstitialEvery: number;
-  customCss: string;
-  customJs: string;
-  uiAccent: string;
-}
-
-/** Menu link: "/page" is resolved against the website link; otherwise it must be a full http(s) link. */
-export function resolveMenuUrl(raw: unknown, appUrl: string): string | null {
-  const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s) return null;
-  let candidate = s;
-  if (s.startsWith('/')) {
-    try {
-      candidate = new URL(s, appUrl).href;
-    } catch {
-      return null;
-    }
-  }
-  return resolveAppUrl(candidate).url ?? null;
+  ads: AdItem[];
+  /** link+code only: gives your JS access to native helpers (window.ZappegApp) */
+  bridge: boolean;
 }
 
 const ADMOB_APP_RE = /^ca-app-pub-\d{16}~\d{10}$/;
 const ADMOB_UNIT_RE = /^ca-app-pub-\d{16}\/\d{10}$/;
+const ADS_PLACEMENTS: AdPlacement[] = ['top', 'bottom', 'popup', 'inpage'];
 
-/** Validates + cleans the link-mode extras. Returns the final settings, or an error message for the user. */
-export function sanitizeUiConfig(c: Partial<ProjectConfig>, appUrl: string): { ui?: UiSettings; error?: string } {
-  // ---- bottom menu ----
-  const menuEnabled = Boolean(c.menuEnabled);
-  const menuItems: MenuItem[] = [];
-  if (menuEnabled) {
-    const rows = Array.isArray(c.menuItems) ? c.menuItems : [];
-    for (const r of rows) {
-      const label = String(r?.label ?? '').trim();
-      const urlRaw = String(r?.url ?? '').trim();
-      if (!label && !urlRaw) continue; // empty row
-      if (!label) return { error: 'Menu: every item needs a name.' };
-      const url = resolveMenuUrl(urlRaw, appUrl);
-      if (!url) return { error: `Menu: "${label}" needs a valid link (e.g. /about or https://example.com/about).` };
-      const icon = (MENU_ICONS as readonly string[]).includes(String(r?.icon)) ? String(r.icon) : '🏠';
-      menuItems.push({ label: label.slice(0, 12), icon, url });
-    }
-    if (menuItems.length < 2) return { error: 'Menu: add at least 2 items, or turn the menu off.' };
-    if (menuItems.length > MAX_MENU_ITEMS) return { error: `Menu: at most ${MAX_MENU_ITEMS} items.` };
-  }
+/** Validates + cleans the link / link+code extras. Returns the final settings, or an error message for the user. */
+export function sanitizeUiConfig(c: Partial<ProjectConfig>): { ui?: UiSettings; error?: string } {
+  const rows = Array.isArray(c.ads) ? c.ads : [];
+  if (rows.length > MAX_ADS) return { error: `Ads: at most ${MAX_ADS} ads.` };
 
-  // ---- ads (AdMob) ----
-  const adsEnabled = Boolean(c.adsEnabled);
   let adsTestMode = false;
-  let adsAppId = '';
-  let adsBannerId = '';
-  let adsInterstitialId = '';
-  if (adsEnabled) {
-    const a = String(c.adsAppId ?? '').trim();
-    const b = String(c.adsBannerId ?? '').trim();
-    const i = String(c.adsInterstitialId ?? '').trim();
-    if (!a && !b && !i) {
-      adsTestMode = true;
-      adsAppId = TEST_ADMOB.appId;
-      adsBannerId = TEST_ADMOB.banner;
-      adsInterstitialId = TEST_ADMOB.interstitial;
-    } else {
-      if (!ADMOB_APP_RE.test(a)) return { error: 'Ads: App ID looks like ca-app-pub-1234567890123456~1234567890.' };
-      if (b && !ADMOB_UNIT_RE.test(b)) return { error: 'Ads: Banner ID looks like ca-app-pub-1234567890123456/1234567890.' };
-      if (i && !ADMOB_UNIT_RE.test(i)) return { error: 'Ads: Interstitial ID looks like ca-app-pub-1234567890123456/1234567890.' };
-      if (!b && !i) return { error: 'Ads: add a Banner ID, an Interstitial ID, or both.' };
-      adsAppId = a;
-      adsBannerId = b;
-      adsInterstitialId = i;
+  const appIdInput = String(c.adsAppId ?? '').trim();
+  let usesRealUnit = false;
+  const ads: AdItem[] = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i] as Partial<AdItem>;
+    const base = newAd((['admob_banner', 'admob_interstitial', 'html', 'image'] as AdType[]).includes(r.type as AdType) ? (r.type as AdType) : 'html');
+    const name = String(r.name ?? '').trim().slice(0, 40) || `Ad ${i + 1}`;
+    const label = `Ads: "${name}"`;
+    const ad: AdItem = {
+      ...base,
+      id: String(r.id ?? base.id).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || base.id,
+      name,
+      enabled: r.enabled !== false,
+      placement: ADS_PLACEMENTS.includes(r.placement as AdPlacement) ? (r.placement as AdPlacement) : base.placement,
+      heightDp: clampInt(r.heightDp, 30, 500, base.heightDp),
+      closable: Boolean(r.closable),
+      trigger: r.trigger === 'open' ? 'open' : 'pages',
+      every: clampInt(r.every, 2, 50, 5),
+      delaySec: clampInt(r.delaySec, 0, 120, 3),
+      maxPerSession: clampInt(r.maxPerSession, 0, 50, 3),
+      closeDelaySec: clampInt(r.closeDelaySec, 0, 15, 3),
+      selector: String(r.selector ?? 'body').trim().slice(0, 200) || 'body',
+      position: (['before', 'after', 'start', 'end'] as AdPosition[]).includes(r.position as AdPosition) ? (r.position as AdPosition) : 'end',
+      urlContains: String(r.urlContains ?? '').trim().slice(0, 200),
+    };
+    if (!ad.enabled) {
+      ads.push(ad);
+      continue;
     }
+    if (ad.type === 'admob_banner' || ad.type === 'admob_interstitial') {
+      if (ad.type === 'admob_banner' && ad.placement !== 'top') ad.placement = 'bottom';
+      if (ad.type === 'admob_interstitial') ad.placement = 'popup';
+      const unit = String(r.unitId ?? '').trim();
+      if (unit) {
+        if (!ADMOB_UNIT_RE.test(unit)) return { error: `${label}: ad unit ID looks like ca-app-pub-1234567890123456/1234567890.` };
+        ad.unitId = unit;
+        usesRealUnit = true;
+      } else {
+        ad.unitId = ad.type === 'admob_banner' ? TEST_ADMOB.banner : TEST_ADMOB.interstitial;
+        adsTestMode = true;
+      }
+    } else if (ad.type === 'html') {
+      ad.html = String(r.html ?? '').trim();
+      if (!ad.html) return { error: `${label}: paste the ad code (HTML / script).` };
+      if (ad.html.length > MAX_AD_HTML) return { error: `${label}: ad code is too long (max ${MAX_AD_HTML} characters).` };
+    } else {
+      const img = resolveAppUrl(r.imageUrl);
+      const click = resolveAppUrl(r.clickUrl);
+      if (!img.url) return { error: `${label}: image link - ${img.error}` };
+      if (!click.url) return { error: `${label}: click link - ${click.error}` };
+      ad.imageUrl = img.url;
+      ad.clickUrl = click.url;
+    }
+    ads.push(ad);
   }
 
-  // ---- custom code ----
-  const customCss = String(c.customCss ?? '');
-  const customJs = String(c.customJs ?? '');
-  if (customCss.length > MAX_CUSTOM_CODE || customJs.length > MAX_CUSTOM_CODE) {
-    return { error: `Custom CSS / JS: at most ${MAX_CUSTOM_CODE} characters each.` };
+  let adsAppId = '';
+  const needsAdmob = ads.some((a) => a.enabled && (a.type === 'admob_banner' || a.type === 'admob_interstitial'));
+  if (needsAdmob) {
+    if (appIdInput) {
+      if (!ADMOB_APP_RE.test(appIdInput)) return { error: 'Ads: AdMob App ID looks like ca-app-pub-1234567890123456~1234567890.' };
+      adsAppId = appIdInput;
+    } else if (usesRealUnit) {
+      return { error: 'Ads: add your AdMob App ID (needed for your own ad unit IDs).' };
+    } else {
+      adsAppId = TEST_ADMOB.appId;
+      adsTestMode = true;
+    }
   }
 
   return {
     ui: {
-      menuEnabled,
-      menuItems,
       pullToRefresh: Boolean(c.pullToRefresh),
       loadingBar: c.loadingBar !== false,
       externalInBrowser: c.externalInBrowser !== false,
-      adsEnabled,
+      uiAccent: isHexColor(c.uiAccent) ? c.uiAccent : DEFAULT_UI_ACCENT,
       adsTestMode,
       adsAppId,
-      adsBannerId,
-      adsInterstitialId,
-      adsInterstitialEvery: clampInt(c.adsInterstitialEvery, 2, 50, 5),
-      customCss,
-      customJs,
-      uiAccent: isHexColor(c.uiAccent) ? c.uiAccent : DEFAULT_UI_ACCENT,
+      ads,
+      bridge: c.sourceType === 'both',
     },
   };
+}
+
+/** true for link and link+code projects */
+export function isLinkSource(c: { sourceType?: string }): boolean {
+  return c.sourceType === 'url' || c.sourceType === 'both';
 }
