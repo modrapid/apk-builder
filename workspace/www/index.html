@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Notes</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <h1>📝 Notes</h1>
+    <button id="newBtn">+ New</button>
+  </header>
+  <main>
+    <div id="notesList"></div>
+    <section id="editor" class="hidden">
+      <input id="titleInput" type="text" placeholder="Title" autocomplete="off" />
+      <textarea id="bodyInput" placeholder="Write something..."></textarea>
+      <div class="row">
+        <button id="deleteBtn" class="danger">Delete</button>
+        <button id="doneBtn">Done</button>
+      </div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
