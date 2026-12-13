@@ -1,0 +1,23 @@
+{
+  "appName": "Zappeg",
+  "packageId": "com.personal.nibuo",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "internetPermission": true,
+  "sourceType": "code",
+  "appUrl": "",
+  "outputFormat": "apk",
+  "iconScale": 66,
+  "splashEnabled": false,
+  "splashColor": "#0f172a",
+  "splashDuration": 1500,
+  "orientation": "auto",
+  "fullscreen": false,
+  "permissions": [
+    "CAMERA",
+    "LOCATION",
+    "NOTIFICATIONS",
+    "VIBRATE",
+    "CONTACTS"
+  ]
+}
