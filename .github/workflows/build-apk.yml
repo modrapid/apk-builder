@@ -39,10 +39,10 @@ jobs:
           fi
 
           SOURCE_TYPE=$(jq -r '.sourceType // "code"' workspace/config.json)
-          [[ "$SOURCE_TYPE" =~ ^(url|code)$ ]] || SOURCE_TYPE="code"
+          [[ "$SOURCE_TYPE" =~ ^(url|code|both)$ ]] || SOURCE_TYPE="code"
 
           CLEARTEXT="false"
-          if [ "$SOURCE_TYPE" = "url" ]; then
+          if [ "$SOURCE_TYPE" = "url" ] || [ "$SOURCE_TYPE" = "both" ]; then
             # Link mode: validate the website link (read straight from config.json, never interpolated into shell)
             python3 - <<'PY'
           import json, re, sys
@@ -105,7 +105,7 @@ jobs:
           [[ "$PERMISSIONS" =~ ^[A-Z_,]*$ ]] || PERMISSIONS=""
 
           # A link app cannot work offline-less
-          if [ "$SOURCE_TYPE" = "url" ]; then INTERNET_PERM="true"; fi
+          if [ "$SOURCE_TYPE" = "url" ] || [ "$SOURCE_TYPE" = "both" ]; then INTERNET_PERM="true"; fi
 
           echo "source_type=$SOURCE_TYPE" >> $GITHUB_OUTPUT
           echo "cleartext=$CLEARTEXT" >> $GITHUB_OUTPUT
@@ -182,7 +182,7 @@ jobs:
 
           mkdir -p www
 
-          if [ "$SOURCE_TYPE" = "url" ]; then
+          if [ "$SOURCE_TYPE" = "url" ] || [ "$SOURCE_TYPE" = "both" ]; then
             # Link mode: the app simply loads the website link inside the native WebView
             python3 - <<'PY'
           import html, json
