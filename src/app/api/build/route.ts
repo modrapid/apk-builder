@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyRequestAuth, getGitHubConfig } from '@/lib/auth';
 import {
-  ProjectConfig, ProjectFile, validatePackageId, sanitizeRelativePath,
-  clampInt, isHexColor, PERMISSION_IDS, resolveAppUrl,
+  ProjectConfig, ProjectFile, UiSettings, validatePackageId, sanitizeRelativePath,
+  clampInt, isHexColor, PERMISSION_IDS, resolveAppUrl, sanitizeUiConfig,
   DEFAULT_ICON_SCALE, DEFAULT_SPLASH_COLOR, DEFAULT_SPLASH_DURATION,
 } from '@/lib/types';
 
@@ -30,12 +30,18 @@ export async function POST(req: NextRequest) {
     // Link mode: the APK is built from a website link only (no project files needed).
     const isUrlMode = config.sourceType === 'url';
     let appUrl = '';
+    let uiSettings: UiSettings | null = null;
     if (isUrlMode) {
       const resolved = resolveAppUrl(config.appUrl);
       if (!resolved.url) {
         return NextResponse.json({ error: resolved.error || 'Invalid website link.' }, { status: 400 });
       }
       appUrl = resolved.url;
+      const uiCheck = sanitizeUiConfig(config, appUrl);
+      if (!uiCheck.ui) {
+        return NextResponse.json({ error: uiCheck.error || 'Invalid app settings.' }, { status: 400 });
+      }
+      uiSettings = uiCheck.ui;
     } else {
       if (!Array.isArray(files) || files.length === 0) {
         return NextResponse.json({ error: 'Project has no files.' }, { status: 400 });
@@ -120,6 +126,7 @@ export async function POST(req: NextRequest) {
       orientation,
       fullscreen: Boolean(config.fullscreen),
       permissions,
+      ...(isUrlMode && uiSettings ? { ui: uiSettings } : {}),
     };
     const configSha = await createBlob(JSON.stringify(cleanConfig, null, 2), 'utf-8');
     treeItems.push({ path: 'workspace/config.json', mode: '100644', type: 'blob', sha: configSha });
