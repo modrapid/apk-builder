@@ -35,3 +35,11 @@ No code needed: open the **Link** tab, paste your website URL (e.g. `https://exa
 * **Permissions:** pick them in Config (main ones shown, the rest under "See all"). Runtime permissions (camera, microphone, location, notifications, files, contacts, ...) are requested when the app is opened for the first time.
 * **Version:** pressing Build without changing the version auto-bumps it (1.0.5 -> 1.0.6, version code +1). If you already changed it yourself, it is used as typed.
 * **Icon:** your image is used as-is. An opaque square PNG gets a blurred copy of itself as background (no foreign colour); a transparent PNG is used as a plain icon. Icon size 66% matches normal launcher apps.
+
+## Link mode extras (Config tab, link projects only)
+* **Bottom menu:** 2-5 native items (icon, name, link; `/about` = page on your own site).
+* **Loading bar**, **pull to refresh** (off by default), **open other websites in browser**.
+* **Ads (AdMob):** banner above the menu + full-screen ad every N pages (never closer than 60 s). Empty IDs = Google test ads. AdSense is not allowed inside apps.
+* **Custom CSS / JS:** injected after every page load.
+* **Offline screen:** the app shows its own "No internet connection" page instead of the browser error.
+New files used by the build: `.github/scripts/native_layer.py` and `.github/templates/*.java`.
