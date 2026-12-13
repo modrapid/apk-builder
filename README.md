@@ -36,10 +36,24 @@ No code needed: open the **Link** tab, paste your website URL (e.g. `https://exa
 * **Version:** pressing Build without changing the version auto-bumps it (1.0.5 -> 1.0.6, version code +1). If you already changed it yourself, it is used as typed.
 * **Icon:** your image is used as-is. An opaque square PNG gets a blurred copy of itself as background (no foreign colour); a transparent PNG is used as a plain icon. Icon size 66% matches normal launcher apps.
 
-## Link mode extras (Config tab, link projects only)
-* **Bottom menu:** 2-5 native items (icon, name, link; `/about` = page on your own site).
-* **Loading bar**, **pull to refresh** (off by default), **open other websites in browser**.
-* **Ads (AdMob):** banner above the menu + full-screen ad every N pages (never closer than 60 s). Empty IDs = Google test ads. AdSense is not allowed inside apps.
-* **Custom CSS / JS:** injected after every page load.
+## Three ways to build an app
+* **Website link** - paste a link, get an app.
+* **Code** - your own HTML / CSS / JS project.
+* **Link + Code** - your website plus your own `.css` / `.js` files, injected into every page. Your JS can use `window.ZappegApp` (toast, share, openExternal, copy, vibrate, reload, exit, version).
+
+No project is created automatically: press **+** and choose how you want to build.
+
+## Link / Link + Code settings (Config tab)
+* **Config** has sub-tabs (App, Look, Access, Ads, More); every section is collapsed until you open it.
+* **App behaviour:** loading bar, pull to refresh (only from the top-right corner, so the website's own gestures are never blocked), open other websites in the browser.
+* **Ad manager:** unlimited ads. Types: AdMob banner, AdMob full-screen, custom HTML / script ad (any network), image ad. Places: top, bottom, pop-up, inside the page (CSS selector). Timing: on app open or every N pages, max per session, close delay, page filter. Empty AdMob IDs = Google test ads.
 * **Offline screen:** the app shows its own "No internet connection" page instead of the browser error.
-New files used by the build: `.github/scripts/native_layer.py` and `.github/templates/*.java`.
+* **Menu:** theme (light / dark / auto), privacy policy, terms, about. Edit the texts in `src/lib/legal.ts`.
+
+Build helpers: `.github/scripts/native_layer.py` and `.github/templates/*.java`.
+
+## Notes
+* **Back button:** goes back in the page history; on the first screen it asks to press back twice to exit.
+* **Permissions:** main ones shown, the rest under "See all". Runtime permissions are requested on first launch.
+* **Version:** pressing Build without changing the version auto-bumps it (1.0.5 -> 1.0.6, code +1). If you changed it yourself, it is used as typed.
+* **Icon:** your image is used as-is. Opaque square PNG gets a blurred copy of itself as background; transparent PNG is used as a plain icon. 66% matches normal launcher apps.
