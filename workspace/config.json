@@ -1,0 +1,21 @@
+{
+  "appName": "Notes",
+  "packageId": "com.nibuo.notes",
+  "versionName": "1.1.1",
+  "versionCode": 3,
+  "internetPermission": true,
+  "sourceType": "code",
+  "appUrl": "",
+  "outputFormat": "apk",
+  "iconScale": 66,
+  "splashEnabled": true,
+  "splashColor": "#0b1220",
+  "splashDuration": 1200,
+  "orientation": "portrait",
+  "fullscreen": false,
+  "permissions": [
+    "FILES",
+    "VIBRATE",
+    "NOTIFICATIONS"
+  ]
+}
