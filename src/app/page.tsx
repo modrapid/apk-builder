@@ -6,11 +6,12 @@ import {
   Code2, FolderOpen, Play, Settings, Hammer, Plus, Trash2, Upload,
   FileArchive, RefreshCw, Maximize2, Minimize2, CheckCircle2, XCircle,
   Loader2, Download, Lock, ExternalLink, Image as ImageIcon, Save,
-  Copy, History as HistoryIcon, PackageOpen, X, ChevronDown, LogOut, Palette, Smartphone, Layers, ShieldCheck, Info, Wrench, Link2,
+  Copy, History as HistoryIcon, PackageOpen, X, ChevronDown, LogOut, Palette, Smartphone, Layers, ShieldCheck, Info, Wrench, Link2, Zap,
 } from 'lucide-react';
 import {
   ApkProject, ProjectFile, ProjectConfig, BuildStatusResponse, BuildMeta, HistoryItem,
   OutputFormat, Orientation, SourceType, PERMISSION_OPTIONS, resolveAppUrl, bumpVersionName,
+  MenuItem, MENU_ICONS, MAX_MENU_ITEMS, MAX_CUSTOM_CODE, DEFAULT_UI_ACCENT, TEST_ADMOB, sanitizeUiConfig,
   DEFAULT_ICON_SCALE, DEFAULT_SPLASH_COLOR, DEFAULT_SPLASH_DURATION,
   validatePackageId, sanitizeRelativePath,
 } from '@/lib/types';
@@ -81,6 +82,19 @@ const defaultConfig = (appName: string): ProjectConfig => ({
   permissions: [],
   sourceType: 'url',
   appUrl: '',
+  menuEnabled: false,
+  menuItems: [],
+  pullToRefresh: false,
+  loadingBar: true,
+  externalInBrowser: true,
+  adsEnabled: false,
+  adsAppId: '',
+  adsBannerId: '',
+  adsInterstitialId: '',
+  adsInterstitialEvery: 5,
+  customCss: '',
+  customJs: '',
+  uiAccent: DEFAULT_UI_ACCENT,
 });
 
 /** Merge a possibly-partial / untrusted config (e.g. from an imported ZIP) with safe defaults. */
@@ -105,6 +119,24 @@ function normalizeConfig(raw: Partial<ProjectConfig> | undefined, fallbackName: 
     // projects saved before link mode existed (no sourceType) stay code projects
     sourceType: raw.sourceType === 'url' ? 'url' : 'code',
     appUrl: typeof raw.appUrl === 'string' ? raw.appUrl.slice(0, 2000) : '',
+    menuEnabled: Boolean(raw.menuEnabled),
+    menuItems: Array.isArray(raw.menuItems)
+      ? raw.menuItems
+          .filter((m: unknown): m is MenuItem => !!m && typeof m === 'object')
+          .slice(0, MAX_MENU_ITEMS)
+          .map((m: MenuItem) => ({ label: String(m.label ?? '').slice(0, 12), icon: String(m.icon ?? '🏠'), url: String(m.url ?? '').slice(0, 2000) }))
+      : [],
+    pullToRefresh: Boolean(raw.pullToRefresh),
+    loadingBar: raw.loadingBar !== false,
+    externalInBrowser: raw.externalInBrowser !== false,
+    adsEnabled: Boolean(raw.adsEnabled),
+    adsAppId: typeof raw.adsAppId === 'string' ? raw.adsAppId.slice(0, 60) : '',
+    adsBannerId: typeof raw.adsBannerId === 'string' ? raw.adsBannerId.slice(0, 60) : '',
+    adsInterstitialId: typeof raw.adsInterstitialId === 'string' ? raw.adsInterstitialId.slice(0, 60) : '',
+    adsInterstitialEvery: Number.isFinite(Number(raw.adsInterstitialEvery)) ? Math.min(50, Math.max(2, Math.floor(Number(raw.adsInterstitialEvery)))) : 5,
+    customCss: typeof raw.customCss === 'string' ? raw.customCss.slice(0, MAX_CUSTOM_CODE) : '',
+    customJs: typeof raw.customJs === 'string' ? raw.customJs.slice(0, MAX_CUSTOM_CODE) : '',
+    uiAccent: typeof raw.uiAccent === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.uiAccent) ? raw.uiAccent : DEFAULT_UI_ACCENT,
     lastBuiltVersionName: typeof raw.lastBuiltVersionName === 'string' ? raw.lastBuiltVersionName : undefined,
     lastBuiltVersionCode: Number.isFinite(Number(raw.lastBuiltVersionCode)) && Number(raw.lastBuiltVersionCode) > 0 ? Math.floor(Number(raw.lastBuiltVersionCode)) : undefined,
   };
@@ -596,6 +628,12 @@ export default function ApkBuilderApp() {
       if (!r.url) {
         setActiveTab('editor');
         showToast(r.error || 'Enter your website link first');
+        return;
+      }
+      const uiCheck = sanitizeUiConfig(project.config, r.url);
+      if (!uiCheck.ui) {
+        setActiveTab('settings');
+        showToast(uiCheck.error || 'Check the app settings');
         return;
       }
       buildConfig = { ...project.config, appUrl: r.url, internetPermission: true };
@@ -1453,6 +1491,181 @@ export default function ApkBuilderApp() {
                 {showAllPerms ? 'Show less' : `See all (${PERMISSION_OPTIONS.length})`}
               </button>
             </div>
+
+            {isLinkMode && (
+              <>
+                <div className="card space-y-3">
+                  <h2 className="section-title"><Layers className="h-3.5 w-3.5" /> Bottom menu</h2>
+                  <label className="flex items-center justify-between">
+                    <div>
+                      <div className="text-sm font-medium text-zinc-100">Show menu bar</div>
+                      <div className="text-xs text-zinc-500">Native bar at the bottom (2-{MAX_MENU_ITEMS} items)</div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(cfg.menuEnabled)}
+                      onChange={(e) =>
+                        setConfig({
+                          menuEnabled: e.target.checked,
+                          menuItems: e.target.checked && (cfg.menuItems ?? []).length === 0 ? [{ icon: '🏠', label: 'Home', url: '/' }] : cfg.menuItems ?? [],
+                        })
+                      }
+                      className="switch"
+                    />
+                  </label>
+                  {cfg.menuEnabled && (
+                    <div className="space-y-3">
+                      {(cfg.menuItems ?? []).map((item, idx) => (
+                        <div key={idx} className="space-y-2 rounded-xl border border-white/[0.06] p-3">
+                          <div className="flex gap-2">
+                            <select
+                              value={item.icon}
+                              onChange={(e) => setConfig({ menuItems: (cfg.menuItems ?? []).map((m, j) => (j === idx ? { ...m, icon: e.target.value } : m)) })}
+                              className="input !w-20 !text-lg"
+                            >
+                              {MENU_ICONS.map((ic) => (
+                                <option key={ic} value={ic}>{ic}</option>
+                              ))}
+                            </select>
+                            <input
+                              value={item.label}
+                              maxLength={12}
+                              onChange={(e) => setConfig({ menuItems: (cfg.menuItems ?? []).map((m, j) => (j === idx ? { ...m, label: e.target.value } : m)) })}
+                              placeholder="Name"
+                              className="input flex-1"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setConfig({ menuItems: (cfg.menuItems ?? []).filter((_, j) => j !== idx) })}
+                              className="btn btn-secondary btn-sm"
+                              aria-label="Remove item"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                          <input
+                            value={item.url}
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            onChange={(e) => setConfig({ menuItems: (cfg.menuItems ?? []).map((m, j) => (j === idx ? { ...m, url: e.target.value } : m)) })}
+                            placeholder="/ or /about or https://..."
+                            className="input font-mono text-xs"
+                          />
+                        </div>
+                      ))}
+                      {(cfg.menuItems ?? []).length < MAX_MENU_ITEMS && (
+                        <button
+                          type="button"
+                          onClick={() => setConfig({ menuItems: [...(cfg.menuItems ?? []), { icon: '🔍', label: '', url: '' }] })}
+                          className="btn btn-secondary btn-sm w-full"
+                        >
+                          <Plus className="h-4 w-4" /> Add item
+                        </button>
+                      )}
+                      <p className="text-xs text-zinc-500">Links starting with / are on your own website (/ = home page).</p>
+                      <div className="flex items-center justify-between">
+                        <div className="text-sm text-zinc-100">Highlight colour</div>
+                        <input
+                          type="color"
+                          value={cfg.uiAccent ?? DEFAULT_UI_ACCENT}
+                          onChange={(e) => setConfig({ uiAccent: e.target.value })}
+                          className="h-9 w-14 rounded-lg border border-white/10 bg-transparent"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="card space-y-3">
+                  <h2 className="section-title"><Wrench className="h-3.5 w-3.5" /> App behaviour</h2>
+                  <label className="flex items-center justify-between">
+                    <div>
+                      <div className="text-sm font-medium text-zinc-100">Loading bar</div>
+                      <div className="text-xs text-zinc-500">Thin bar at the top while a page loads</div>
+                    </div>
+                    <input type="checkbox" checked={cfg.loadingBar !== false} onChange={(e) => setConfig({ loadingBar: e.target.checked })} className="switch" />
+                  </label>
+                  <label className="flex items-center justify-between">
+                    <div>
+                      <div className="text-sm font-medium text-zinc-100">Pull to refresh</div>
+                      <div className="text-xs text-zinc-500">Not for games, maps or chat screens</div>
+                    </div>
+                    <input type="checkbox" checked={Boolean(cfg.pullToRefresh)} onChange={(e) => setConfig({ pullToRefresh: e.target.checked })} className="switch" />
+                  </label>
+                  <label className="flex items-center justify-between">
+                    <div>
+                      <div className="text-sm font-medium text-zinc-100">Open other websites in browser</div>
+                      <div className="text-xs text-zinc-500">Links to other domains leave the app</div>
+                    </div>
+                    <input type="checkbox" checked={cfg.externalInBrowser !== false} onChange={(e) => setConfig({ externalInBrowser: e.target.checked })} className="switch" />
+                  </label>
+                </div>
+
+                <div className="card space-y-3">
+                  <h2 className="section-title"><Zap className="h-3.5 w-3.5" /> Ads (AdMob)</h2>
+                  <label className="flex items-center justify-between">
+                    <div>
+                      <div className="text-sm font-medium text-zinc-100">Show ads</div>
+                      <div className="text-xs text-zinc-500">Banner above the menu + full-screen ads</div>
+                    </div>
+                    <input type="checkbox" checked={Boolean(cfg.adsEnabled)} onChange={(e) => setConfig({ adsEnabled: e.target.checked })} className="switch" />
+                  </label>
+                  {cfg.adsEnabled && (
+                    <div className="space-y-3">
+                      <div>
+                        <label className="field-label">AdMob App ID</label>
+                        <input value={cfg.adsAppId ?? ''} onChange={(e) => setConfig({ adsAppId: e.target.value.trim() })} placeholder={TEST_ADMOB.appId} className="input font-mono text-xs" autoCapitalize="none" spellCheck={false} />
+                      </div>
+                      <div>
+                        <label className="field-label">Banner ad unit ID</label>
+                        <input value={cfg.adsBannerId ?? ''} onChange={(e) => setConfig({ adsBannerId: e.target.value.trim() })} placeholder={TEST_ADMOB.banner} className="input font-mono text-xs" autoCapitalize="none" spellCheck={false} />
+                      </div>
+                      <div>
+                        <label className="field-label">Full-screen (interstitial) ad unit ID</label>
+                        <input value={cfg.adsInterstitialId ?? ''} onChange={(e) => setConfig({ adsInterstitialId: e.target.value.trim() })} placeholder={TEST_ADMOB.interstitial} className="input font-mono text-xs" autoCapitalize="none" spellCheck={false} />
+                      </div>
+                      <div>
+                        <label className="field-label">Show full-screen ad every (pages)</label>
+                        <input type="number" min={2} max={50} value={cfg.adsInterstitialEvery ?? 5} onChange={(e) => setConfig({ adsInterstitialEvery: Number(e.target.value) })} className="input" />
+                      </div>
+                      <p className="text-xs leading-relaxed text-zinc-500">
+                        Leave all three IDs empty to build with Google test ads (safe for testing). Use test ads while testing: clicking your own live ads can get your AdMob account banned. Website AdSense ads are not allowed inside an app, use AdMob.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="card space-y-3">
+                  <h2 className="section-title"><Code2 className="h-3.5 w-3.5" /> Custom CSS / JS (advanced)</h2>
+                  <p className="text-xs text-zinc-500">Runs on every page of your website after it loads. If your website changes, this may stop working.</p>
+                  <div>
+                    <label className="field-label">CSS</label>
+                    <textarea
+                      value={cfg.customCss ?? ''}
+                      maxLength={MAX_CUSTOM_CODE}
+                      onChange={(e) => setConfig({ customCss: e.target.value })}
+                      rows={4}
+                      spellCheck={false}
+                      placeholder=".cookie-banner { display: none; }"
+                      className="input font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label">JavaScript</label>
+                    <textarea
+                      value={cfg.customJs ?? ''}
+                      maxLength={MAX_CUSTOM_CODE}
+                      onChange={(e) => setConfig({ customJs: e.target.value })}
+                      rows={4}
+                      spellCheck={false}
+                      placeholder="document.title = 'My App';"
+                      className="input font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
 
             <div className="card space-y-3">
               <h2 className="section-title"><Wrench className="h-3.5 w-3.5" /> Project &amp; session</h2>
