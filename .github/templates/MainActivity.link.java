@@ -1,30 +1,38 @@
 package __PKG__;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Vibrator;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import java.io.ByteArrayOutputStream;
@@ -32,7 +40,6 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -45,12 +52,20 @@ public class MainActivity extends BridgeActivity {
     private String customCss = "";
     private String customJs = "";
     private long lastBackPress = 0;
-    private int accent = Color.parseColor("#2563eb");
+    private int accent = Color.parseColor("#10b981");
     private boolean dark = false;
     private ProgressBar loadingBar;
-    private SwipeRefreshLayout swipe;
-    private final List<String> menuUrls = new ArrayList<>();
-    private final List<TextView> menuLabels = new ArrayList<>();
+    private FrameLayout refreshView;
+    private AdManager adManager;
+    private boolean onOfflinePage = false;
+    private String offlineUrl = null;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    // pull-to-refresh (top-right corner only)
+    private boolean pullEnabled = false;
+    private boolean zoneActive = false;
+    private boolean pullTriggered = false;
+    private float downY = 0f;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -65,15 +80,22 @@ public class MainActivity extends BridgeActivity {
         customJs = readAsset("app_custom.js");
         dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         try {
-            accent = Color.parseColor(ui.optString("uiAccent", "#2563eb"));
+            accent = Color.parseColor(ui.optString("uiAccent", "#10b981"));
         } catch (Throwable ignored) {
         }
+        pullEnabled = ui.optBoolean("pullToRefresh", false);
         buildLayout();
         installWebViewClient();
         installBackHandler();
+        try {
+            if (ui.optBoolean("bridge", false) && getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().addJavascriptInterface(new ZappegBridge(), "ZappegApp");
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
-    // ---------------------------------------------------------------- layout (loading bar, pull-to-refresh, ads, menu)
+    // ---------------------------------------------------------------- layout (ads, loading bar, refresh indicator)
 
     private void buildLayout() {
         if (getBridge() == null) return;
@@ -83,15 +105,9 @@ public class MainActivity extends BridgeActivity {
         final View root = content.getChildAt(0);
         content.removeView(root);
         try {
-            swipe = new SwipeRefreshLayout(this);
-            swipe.setEnabled(ui.optBoolean("pullToRefresh", false));
-            swipe.setColorSchemeColors(accent);
-            swipe.setOnRefreshListener(() -> webView.reload());
-            swipe.setOnChildScrollUpCallback((parent, child) -> webView.getScrollY() > 0);
-            swipe.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
             FrameLayout webFrame = new FrameLayout(this);
-            webFrame.addView(swipe, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            webFrame.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
             if (ui.optBoolean("loadingBar", true)) {
                 loadingBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
                 loadingBar.setIndeterminate(true);
@@ -100,20 +116,29 @@ public class MainActivity extends BridgeActivity {
                 webFrame.addView(loadingBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3), Gravity.TOP));
             }
 
-            LinearLayout column = new LinearLayout(this);
-            column.setOrientation(LinearLayout.VERTICAL);
-            column.addView(webFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-            FrameLayout adBox = new FrameLayout(this);
-            column.addView(adBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            JSONArray items = ui.optJSONArray("menuItems");
-            if (ui.optBoolean("menuEnabled", false) && items != null && items.length() >= 2) {
-                column.addView(buildMenu(items, webView), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            if (pullEnabled) {
+                refreshView = buildRefreshIndicator();
+                refreshView.setVisibility(View.GONE);
+                FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.END);
+                rlp.setMargins(0, dp(14), dp(16), 0);
+                webFrame.addView(refreshView, rlp);
+                installPullListener(webView);
             }
 
+            LinearLayout topBox = new LinearLayout(this);
+            topBox.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout bottomBox = new LinearLayout(this);
+            bottomBox.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout column = new LinearLayout(this);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.addView(topBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            column.addView(webFrame, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            column.addView(bottomBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             content.addView(column, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            AdsHelper.setup(this, adBox, ui);
+
+            adManager = new AdManager(this, topBox, bottomBox, webView, ui.optJSONArray("ads"));
+            adManager.start();
         } catch (Throwable t) {
             // Anything went wrong: fall back to the plain full-screen web view so the app still opens
             try {
@@ -124,76 +149,81 @@ public class MainActivity extends BridgeActivity {
             } catch (Throwable ignored) {
             }
             loadingBar = null;
-            swipe = null;
+            refreshView = null;
+            adManager = null;
         }
     }
 
-    private View buildMenu(JSONArray items, final WebView webView) {
-        LinearLayout wrapper = new LinearLayout(this);
-        wrapper.setOrientation(LinearLayout.VERTICAL);
-        View divider = new View(this);
-        divider.setBackgroundColor(dark ? Color.parseColor("#26262b") : Color.parseColor("#e5e5ea"));
-        wrapper.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+    /** Round badge with a clearly visible spinner (dark badge in dark mode, white in light mode). */
+    private FrameLayout buildRefreshIndicator() {
+        FrameLayout badge = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(dark ? Color.parseColor("#27272a") : Color.WHITE);
+        bg.setStroke(dp(1), dark ? Color.parseColor("#3f3f46") : Color.parseColor("#d4d4d8"));
+        badge.setBackground(bg);
+        badge.setElevation(dp(6));
+        ProgressBar spinner = new ProgressBar(this);
+        spinner.setIndeterminate(true);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(accent));
+        badge.addView(spinner, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+        return badge;
+    }
 
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(dark ? Color.parseColor("#111114") : Color.WHITE);
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject it = items.optJSONObject(i);
-            if (it == null) continue;
-            final String url = it.optString("url", "");
-            LinearLayout cell = new LinearLayout(this);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            cell.setGravity(Gravity.CENTER);
-            cell.setPadding(dp(4), dp(8), dp(4), dp(8));
-            TypedValue tv = new TypedValue();
-            if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
-                cell.setBackgroundResource(tv.resourceId);
+    /** Refresh only when the drag starts in the top-right corner of the page and the page is scrolled to the top. */
+    private void installPullListener(final WebView webView) {
+        webView.setOnTouchListener((v, ev) -> {
+            if (!pullEnabled) return false;
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    zoneActive = ev.getX() >= v.getWidth() * 0.62f && ev.getY() <= dp(110) && v.getScrollY() == 0;
+                    pullTriggered = false;
+                    downY = ev.getY();
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (zoneActive && !pullTriggered && refreshView != null) {
+                        float p = (ev.getY() - downY) / dp(100);
+                        if (p > 0.15f) {
+                            refreshView.setVisibility(View.VISIBLE);
+                            refreshView.setAlpha(Math.min(1f, p));
+                            refreshView.setScaleX(0.6f + 0.4f * Math.min(1f, p));
+                            refreshView.setScaleY(0.6f + 0.4f * Math.min(1f, p));
+                        }
+                        if (p >= 1f) {
+                            pullTriggered = true;
+                            startRefresh(webView);
+                        }
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (zoneActive && !pullTriggered && refreshView != null) refreshView.setVisibility(View.GONE);
+                    zoneActive = false;
+                    break;
+                default:
+                    break;
             }
+            return false; // the website still receives every touch
+        });
+    }
 
-            TextView icon = new TextView(this);
-            icon.setText(it.optString("icon", ""));
-            icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-            icon.setGravity(Gravity.CENTER);
-            cell.addView(icon, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            TextView label = new TextView(this);
-            label.setText(it.optString("label", ""));
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            label.setSingleLine(true);
-            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            label.setGravity(Gravity.CENTER);
-            label.setTextColor(mutedColor());
-            cell.addView(label, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            cell.setOnClickListener(v -> webView.loadUrl(url));
-            bar.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            menuUrls.add(url);
-            menuLabels.add(label);
+    private void startRefresh(WebView webView) {
+        if (refreshView != null) {
+            refreshView.setAlpha(1f);
+            refreshView.setScaleX(1f);
+            refreshView.setScaleY(1f);
+            refreshView.setVisibility(View.VISIBLE);
+            handler.postDelayed(this::hideRefresh, 15000); // safety net
         }
-        wrapper.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        return wrapper;
-    }
-
-    private int mutedColor() {
-        return dark ? Color.parseColor("#a1a1aa") : Color.parseColor("#6b7280");
-    }
-
-    private static String norm(String u) {
-        if (u == null) return "";
-        int h = u.indexOf('#');
-        if (h >= 0) u = u.substring(0, h);
-        while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
-        return u.toLowerCase(Locale.ROOT);
-    }
-
-    private void highlightMenu(String url) {
-        String cur = norm(url);
-        for (int i = 0; i < menuLabels.size(); i++) {
-            boolean on = norm(menuUrls.get(i)).equals(cur);
-            menuLabels.get(i).setTextColor(on ? accent : mutedColor());
-            menuLabels.get(i).setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
+        if (onOfflinePage && offlineUrl != null) {
+            webView.loadUrl(offlineUrl);
+        } else {
+            webView.reload();
         }
+    }
+
+    private void hideRefresh() {
+        if (refreshView != null) refreshView.setVisibility(View.GONE);
     }
 
     // ---------------------------------------------------------------- web view client (loading bar, offline page, custom code, ads)
@@ -211,7 +241,7 @@ public class MainActivity extends BridgeActivity {
             public void onPageFinished(final WebView view, final String url) {
                 super.onPageFinished(view, url);
                 if (loadingBar != null) loadingBar.setVisibility(View.GONE);
-                if (swipe != null) swipe.setRefreshing(false);
+                hideRefresh();
                 if (url == null || !url.startsWith("http")) return;
                 view.evaluateJavascript(PROBE_JS, value -> afterPageLoad(view, url, value));
             }
@@ -221,7 +251,7 @@ public class MainActivity extends BridgeActivity {
                 super.onReceivedError(view, request, error);
                 if (request != null && request.isForMainFrame()) {
                     if (loadingBar != null) loadingBar.setVisibility(View.GONE);
-                    if (swipe != null) swipe.setRefreshing(false);
+                    hideRefresh();
                     showOfflinePage(view, request.getUrl().toString());
                 }
             }
@@ -232,20 +262,22 @@ public class MainActivity extends BridgeActivity {
         try {
             String v = value == null ? "" : value.replace("\"", "");
             if ("__offline__".equals(v)) return; // our own offline screen: nothing to inject, not a real page view
+            onOfflinePage = false;
             getSharedPreferences("app_prefs", MODE_PRIVATE).edit().putString("page_lang", v).apply();
-            highlightMenu(url);
             if (!customCss.isEmpty()) {
                 view.evaluateJavascript("(function(){try{var s=document.createElement('style');s.setAttribute('data-app-custom','1');s.textContent=" + JSONObject.quote(customCss) + ";(document.head||document.documentElement).appendChild(s);}catch(e){}})();", null);
             }
             if (!customJs.isEmpty()) {
                 view.evaluateJavascript("(function(){try{\n" + customJs + "\n}catch(e){console.error(e);}})();", null);
             }
-            AdsHelper.onPageLoaded(this, ui);
+            if (adManager != null) adManager.onPageLoaded(url);
         } catch (Throwable ignored) {
         }
     }
 
     private void showOfflinePage(WebView view, String failedUrl) {
+        onOfflinePage = true;
+        offlineUrl = failedUrl;
         String saved = getSharedPreferences("app_prefs", MODE_PRIVATE).getString("page_lang", "");
         boolean bn = (saved != null && !saved.isEmpty())
                 ? saved.toLowerCase().startsWith("bn")
@@ -283,6 +315,81 @@ public class MainActivity extends BridgeActivity {
                 });
             }
         });
+    }
+
+    // ---------------------------------------------------------------- JavaScript helpers for link + code apps (window.ZappegApp)
+
+    private class ZappegBridge {
+        @JavascriptInterface
+        public void toast(final String msg) {
+            if (msg == null) return;
+            runOnUiThread(() -> Toast.makeText(MainActivity.this, msg.length() > 200 ? msg.substring(0, 200) : msg, Toast.LENGTH_SHORT).show());
+        }
+
+        @JavascriptInterface
+        public void share(String text) {
+            try {
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_TEXT, text == null ? "" : text);
+                Intent chooser = Intent.createChooser(i, null);
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(chooser);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public void openExternal(String url) {
+            try {
+                if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public void copy(final String text) {
+            runOnUiThread(() -> {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("text", text == null ? "" : text));
+                } catch (Throwable ignored) {
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void vibrate(int ms) {
+            try {
+                Vibrator vb = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (vb != null) vb.vibrate(Math.max(1, Math.min(ms, 2000)));
+            } catch (Throwable ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public void reload() {
+            runOnUiThread(() -> {
+                if (getBridge() != null && getBridge().getWebView() != null) getBridge().getWebView().reload();
+            });
+        }
+
+        @JavascriptInterface
+        public void exit() {
+            runOnUiThread(() -> finish());
+        }
+
+        @JavascriptInterface
+        public String version() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Throwable t) {
+                return "";
+            }
+        }
     }
 
     // ---------------------------------------------------------------- helpers
