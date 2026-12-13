@@ -53,11 +53,6 @@ def fill(text, **extra):
     return text
 
 
-if not link:
-    write_java(found[0], fill(tpl("MainActivity.code.java")))
-    print("Code mode: MainActivity written | runtime permissions:", [r["p"] for r in runtime])
-    sys.exit(0)
-
 # ------------------------------------------------------------------ link / link + code mode
 ui = cfg.get("ui") or {}
 both = os.environ.get("SOURCE_TYPE") == "both"
@@ -124,7 +119,11 @@ app_ui = {
     "pullToRefresh": bool(ui.get("pullToRefresh")),
     "loadingBar": ui.get("loadingBar") is not False,
     "ads": ads,
-    "bridge": bool(both),
+    "bridge": True,
+    "link": bool(link),
+    "appHost": str(ui.get("appHost") or "localhost")[:253],
+    "protectText": ui.get("protectText") is not False,
+    "offlinePage": "android" if ui.get("offlinePage") == "android" else "app",
     "uiAccent": ui.get("uiAccent") if COLOR_RE.match(str(ui.get("uiAccent", ""))) else "#10b981",
 }
 
@@ -144,6 +143,10 @@ if both:
             css_parts.append(open(path, encoding="utf-8", errors="replace").read())
         elif low.endswith(".js"):
             js_parts.append(open(path, encoding="utf-8", errors="replace").read())
+offline_src = "../workspace/www/offline.html"
+if both and os.path.isfile(offline_src):
+    with open(offline_src, encoding="utf-8", errors="replace") as f_in, open(os.path.join(assets, "offline.html"), "w", encoding="utf-8") as f_out:
+        f_out.write(f_in.read()[:200000])
 with open(os.path.join(assets, "app_custom.css"), "w", encoding="utf-8") as f:
     f.write("\n".join(css_parts)[:400000])
 with open(os.path.join(assets, "app_custom.js"), "w", encoding="utf-8") as f:
@@ -169,7 +172,7 @@ page = (
     'function go(){location.replace(U)}document.getElementById("b").onclick=go;addEventListener("online",go);</script></body></html>'
 )
 
-write_java(found[0], fill(tpl("MainActivity.link.java"), **{"__OFFLINE_HTML__": json.dumps(page)}))
+write_java(found[0], fill(tpl("MainActivity.java"), **{"__OFFLINE_HTML__": json.dumps(page)}))
 write_java(os.path.join(java_dir, "AdManager.java"), fill(tpl("AdManager.java")))
 write_java(os.path.join(java_dir, "AdsHelper.java"), fill(tpl("AdsHelper.real.java" if uses_admob else "AdsHelper.stub.java")))
 
@@ -197,7 +200,7 @@ if uses_admob:
         open(manifest_path, "w", encoding="utf-8").write(manifest)
 
 print(
-    "Link mode:", "link + code" if both else "link only", "| ads:", len(ads), "(admob: %s)" % uses_admob,
+    "Native layer:", {"url": "link only", "both": "link + code"}.get(os.environ.get("SOURCE_TYPE"), "code"), "| ads:", len(ads), "(admob: %s)" % uses_admob,
     "| css/js files:", len(css_parts), "/", len(js_parts), "| pull-to-refresh:", app_ui["pullToRefresh"],
     "| runtime permissions:", [r["p"] for r in runtime],
 )
