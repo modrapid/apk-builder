@@ -2,9 +2,7 @@ package __PKG__;
 
 import android.app.Activity;
 import android.util.DisplayMetrics;
-import android.view.Gravity;
-import android.view.ViewGroup;
-import android.widget.FrameLayout;
+import android.view.View;
 import com.google.android.gms.ads.AdError;
 import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.AdSize;
@@ -14,89 +12,81 @@ import com.google.android.gms.ads.LoadAdError;
 import com.google.android.gms.ads.MobileAds;
 import com.google.android.gms.ads.interstitial.InterstitialAd;
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
-import org.json.JSONObject;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 
 /** AdMob banner + interstitial. Every call is wrapped so an ad problem can never crash the app. */
 public class AdsHelper {
-    private static InterstitialAd interstitial;
-    private static boolean loading = false;
-    private static int pages = 0;
-    private static long lastShown = System.currentTimeMillis();
-    private static final long MIN_GAP_MS = 60_000L; // never show full-screen ads closer together than this
+    private static final Map<String, InterstitialAd> READY = new HashMap<>();
+    private static final Set<String> LOADING = new HashSet<>();
 
-    public static void setup(final Activity activity, FrameLayout bannerBox, JSONObject ui) {
+    public static void init(Activity activity) {
         try {
-            if (ui == null || !ui.optBoolean("adsEnabled", false)) return;
             MobileAds.initialize(activity, status -> { });
-
-            String bannerId = ui.optString("adsBannerId", "");
-            if (!bannerId.isEmpty()) {
-                AdView adView = new AdView(activity);
-                adView.setAdUnitId(bannerId);
-                DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-                int widthDp = (int) (dm.widthPixels / dm.density);
-                adView.setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(activity, widthDp));
-                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL);
-                bannerBox.addView(adView, lp);
-                adView.loadAd(new AdRequest.Builder().build());
-            }
-            loadInterstitial(activity, ui);
         } catch (Throwable ignored) {
         }
     }
 
-    private static void loadInterstitial(final Activity activity, final JSONObject ui) {
+    public static View createBanner(Activity activity, String unitId) {
         try {
-            final String id = ui.optString("adsInterstitialId", "");
-            if (id.isEmpty() || loading || interstitial != null) return;
-            loading = true;
-            InterstitialAd.load(activity, id, new AdRequest.Builder().build(), new InterstitialAdLoadCallback() {
+            AdView adView = new AdView(activity);
+            adView.setAdUnitId(unitId);
+            DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+            int widthDp = (int) (dm.widthPixels / dm.density);
+            adView.setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(activity, widthDp));
+            adView.loadAd(new AdRequest.Builder().build());
+            return adView;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static void prepareInterstitial(final Activity activity, final String unitId) {
+        try {
+            if (unitId == null || unitId.isEmpty() || READY.containsKey(unitId) || LOADING.contains(unitId)) return;
+            LOADING.add(unitId);
+            InterstitialAd.load(activity, unitId, new AdRequest.Builder().build(), new InterstitialAdLoadCallback() {
                 @Override
                 public void onAdLoaded(InterstitialAd ad) {
-                    interstitial = ad;
-                    loading = false;
+                    READY.put(unitId, ad);
+                    LOADING.remove(unitId);
                 }
 
                 @Override
                 public void onAdFailedToLoad(LoadAdError error) {
-                    interstitial = null;
-                    loading = false;
+                    LOADING.remove(unitId);
                 }
             });
-        } catch (Throwable ignored) {
-            loading = false;
+        } catch (Throwable t) {
+            LOADING.remove(unitId);
         }
     }
 
-    /** Called after every successfully loaded page. */
-    public static void onPageLoaded(final Activity activity, final JSONObject ui) {
+    /** @return true when a full-screen ad was shown */
+    public static boolean showInterstitial(final Activity activity, final String unitId) {
         try {
-            if (ui == null || !ui.optBoolean("adsEnabled", false)) return;
-            if (ui.optString("adsInterstitialId", "").isEmpty()) return;
-            pages++;
-            int every = Math.max(2, ui.optInt("adsInterstitialEvery", 5));
-            long now = System.currentTimeMillis();
-            if (pages % every != 0 || now - lastShown < MIN_GAP_MS) return;
-            if (interstitial == null) {
-                loadInterstitial(activity, ui);
-                return;
+            InterstitialAd ad = READY.remove(unitId);
+            if (ad == null) {
+                prepareInterstitial(activity, unitId);
+                return false;
             }
-            final InterstitialAd ad = interstitial;
-            interstitial = null;
             ad.setFullScreenContentCallback(new FullScreenContentCallback() {
                 @Override
                 public void onAdDismissedFullScreenContent() {
-                    lastShown = System.currentTimeMillis();
-                    loadInterstitial(activity, ui);
+                    prepareInterstitial(activity, unitId);
                 }
 
                 @Override
                 public void onAdFailedToShowFullScreenContent(AdError error) {
-                    loadInterstitial(activity, ui);
+                    prepareInterstitial(activity, unitId);
                 }
             });
             ad.show(activity);
-        } catch (Throwable ignored) {
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
     }
 }
