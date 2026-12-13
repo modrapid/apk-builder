@@ -57,3 +57,12 @@ Build helpers: `.github/scripts/native_layer.py` and `.github/templates/*.java`.
 * **Permissions:** main ones shown, the rest under "See all". Runtime permissions are requested on first launch.
 * **Version:** pressing Build without changing the version auto-bumps it (1.0.5 -> 1.0.6, code +1). If you changed it yourself, it is used as typed.
 * **Icon:** your image is used as-is. Opaque square PNG gets a blurred copy of itself as background; transparent PNG is used as a plain icon. 66% matches normal launcher apps.
+
+## Your code is in control (no hidden limits)
+Zappeg only packages your app; it does not decide what your code may do.
+* **Fullscreen API** (`element.requestFullscreen()`), vibration (`navigator.vibrate`), camera / microphone / location prompts, file pickers, downloads, audio, WebGL, localStorage / IndexedDB, clipboard (https context) all work like in the browser.
+* **Permissions:** the ones your code uses (camera, microphone, location, notifications) are detected automatically and asked when the code needs them. Vibration, network state and keep-awake are always on. Anything else: Config > Access > "Other Android permissions".
+* **Back button:** `document.addEventListener('zappegback', e => { ...; e.preventDefault(); })` takes it over. Otherwise it goes back in history, and on the first screen asks to press twice to exit.
+* **Native helpers:** `window.ZappegApp` (toast, share, openExternal, copy, vibrate, setFullscreen, setOrientation, keepScreenOn, setStatusBarColor, hasPermission, requestPermission, reload, exit, version). Only pages of your own app / website can use it.
+* **Text selection:** UI text is protected by default but inputs, paragraphs, code and `.selectable` stay copyable. The defaults live in a CSS layer, so any CSS you write wins (`user-select: text` on anything). Switch it off in Config > Access > App behaviour.
+* **No connection:** your own error handling always runs first. Link apps show an app-style offline screen, Android's own page, or your own `offline.html` (link + code).
