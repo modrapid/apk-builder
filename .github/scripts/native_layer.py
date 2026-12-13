@@ -25,7 +25,7 @@ def tpl(name):
 
 
 pkg = os.environ["APP_ID"]
-link = os.environ.get("SOURCE_TYPE") == "url"
+link = os.environ.get("SOURCE_TYPE") in ("url", "both")
 cfg = json.load(open("../workspace/config.json", encoding="utf-8"))
 runtime = json.load(open("runtime-permissions.json"))
 rows = ", ".join('{"%s", "%d", "%d"}' % (r["p"], r["min"], r["max"]) for r in runtime)
@@ -58,62 +58,96 @@ if not link:
     print("Code mode: MainActivity written | runtime permissions:", [r["p"] for r in runtime])
     sys.exit(0)
 
-# ------------------------------------------------------------------ link mode
+# ------------------------------------------------------------------ link / link + code mode
 ui = cfg.get("ui") or {}
+both = os.environ.get("SOURCE_TYPE") == "both"
 
 APP_ID_RE = re.compile(r"^ca-app-pub-\d{16}~\d{10}$")
 UNIT_RE = re.compile(r"^ca-app-pub-\d{16}/\d{10}$")
 URL_RE = re.compile(r"^https?://[A-Za-z0-9\-._~:/?#@!&*+,;=%()]+$")
 COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
-menu = []
-if ui.get("menuEnabled"):
-    for it in (ui.get("menuItems") or [])[:5]:
-        url = str(it.get("url", ""))
-        label = str(it.get("label", ""))[:12]
-        if label and URL_RE.match(url) and len(url) <= 2000:
-            menu.append({"label": label, "icon": str(it.get("icon", ""))[:8], "url": url})
-    if len(menu) < 2:
-        menu = []
 
-ads_on = bool(ui.get("adsEnabled"))
+def clamp(v, lo, hi, default):
+    try:
+        return max(lo, min(hi, int(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+ads = []
+for r in (ui.get("ads") or [])[:50]:
+    if not isinstance(r, dict) or r.get("enabled") is False:
+        continue
+    t = r.get("type")
+    if t not in ("admob_banner", "admob_interstitial", "html", "image"):
+        continue
+    ad = {
+        "id": re.sub(r"[^A-Za-z0-9_-]", "", str(r.get("id", "")))[:20] or "ad%d" % len(ads),
+        "type": t,
+        "enabled": True,
+        "placement": r.get("placement") if r.get("placement") in ("top", "bottom", "popup", "inpage") else "bottom",
+        "heightDp": clamp(r.get("heightDp"), 30, 500, 60),
+        "closable": bool(r.get("closable")),
+        "trigger": "open" if r.get("trigger") == "open" else "pages",
+        "every": clamp(r.get("every"), 2, 50, 5),
+        "delaySec": clamp(r.get("delaySec"), 0, 120, 3),
+        "maxPerSession": clamp(r.get("maxPerSession"), 0, 50, 3),
+        "closeDelaySec": clamp(r.get("closeDelaySec"), 0, 15, 3),
+        "selector": str(r.get("selector") or "body")[:200],
+        "position": r.get("position") if r.get("position") in ("before", "after", "start", "end") else "end",
+        "urlContains": str(r.get("urlContains") or "")[:200],
+    }
+    if t.startswith("admob"):
+        unit = str(r.get("unitId", ""))
+        if not UNIT_RE.match(unit):
+            fail("Invalid AdMob ad unit ID in config.json")
+        ad["unitId"] = unit
+        ad["placement"] = "popup" if t == "admob_interstitial" else ("top" if ad["placement"] == "top" else "bottom")
+    elif t == "html":
+        ad["html"] = str(r.get("html", ""))[:10000]
+        if not ad["html"].strip():
+            continue
+    else:
+        img, click = str(r.get("imageUrl", "")), str(r.get("clickUrl", ""))
+        if not (URL_RE.match(img) and URL_RE.match(click)):
+            fail("Invalid image-ad link in config.json")
+        ad["imageUrl"], ad["clickUrl"] = img, click
+    ads.append(ad)
+
+uses_admob = any(a["type"].startswith("admob") for a in ads)
 ads_app = str(ui.get("adsAppId", ""))
-ads_banner = str(ui.get("adsBannerId", ""))
-ads_inter = str(ui.get("adsInterstitialId", ""))
-if ads_on:
-    if not APP_ID_RE.match(ads_app):
-        fail("Invalid AdMob App ID in config.json")
-    if ads_banner and not UNIT_RE.match(ads_banner):
-        fail("Invalid AdMob banner ID in config.json")
-    if ads_inter and not UNIT_RE.match(ads_inter):
-        fail("Invalid AdMob interstitial ID in config.json")
-    if not ads_banner and not ads_inter:
-        ads_on = False
-
-try:
-    every = max(2, min(50, int(ui.get("adsInterstitialEvery", 5))))
-except (TypeError, ValueError):
-    every = 5
+if uses_admob and not APP_ID_RE.match(ads_app):
+    fail("Invalid AdMob App ID in config.json")
 
 app_ui = {
-    "menuEnabled": bool(menu),
-    "menuItems": menu,
     "pullToRefresh": bool(ui.get("pullToRefresh")),
     "loadingBar": ui.get("loadingBar") is not False,
-    "adsEnabled": ads_on,
-    "adsBannerId": ads_banner if ads_on else "",
-    "adsInterstitialId": ads_inter if ads_on else "",
-    "adsInterstitialEvery": every,
-    "uiAccent": ui.get("uiAccent") if COLOR_RE.match(str(ui.get("uiAccent", ""))) else "#2563eb",
+    "ads": ads,
+    "bridge": bool(both),
+    "uiAccent": ui.get("uiAccent") if COLOR_RE.match(str(ui.get("uiAccent", ""))) else "#10b981",
 }
 
 assets = "android/app/src/main/assets"
 os.makedirs(assets, exist_ok=True)
 with open(os.path.join(assets, "app_ui.json"), "w", encoding="utf-8") as f:
     json.dump(app_ui, f, ensure_ascii=False)
-for name, key in (("app_custom.css", "customCss"), ("app_custom.js", "customJs")):
-    with open(os.path.join(assets, name), "w", encoding="utf-8") as f:
-        f.write(str(ui.get(key, ""))[:20000])
+
+# link + code: every .css / .js file of the project is injected into the website (in file-name order)
+css_parts, js_parts = [], []
+if both:
+    for path in sorted(glob.glob("../workspace/www/**/*", recursive=True)):
+        if not os.path.isfile(path):
+            continue
+        low = path.lower()
+        if low.endswith(".css"):
+            css_parts.append(open(path, encoding="utf-8", errors="replace").read())
+        elif low.endswith(".js"):
+            js_parts.append(open(path, encoding="utf-8", errors="replace").read())
+with open(os.path.join(assets, "app_custom.css"), "w", encoding="utf-8") as f:
+    f.write("\n".join(css_parts)[:400000])
+with open(os.path.join(assets, "app_custom.js"), "w", encoding="utf-8") as f:
+    f.write("\n;\n".join(js_parts)[:400000])
 
 # ---- offline page (shown instead of the browser error page)
 strings = {
@@ -136,22 +170,23 @@ page = (
 )
 
 write_java(found[0], fill(tpl("MainActivity.link.java"), **{"__OFFLINE_HTML__": json.dumps(page)}))
-ads_tpl = "AdsHelper.real.java" if ads_on else "AdsHelper.stub.java"
-write_java(os.path.join(java_dir, "AdsHelper.java"), fill(tpl(ads_tpl)))
+write_java(os.path.join(java_dir, "AdManager.java"), fill(tpl("AdManager.java")))
+write_java(os.path.join(java_dir, "AdsHelper.java"), fill(tpl("AdsHelper.real.java" if uses_admob else "AdsHelper.stub.java")))
 
-# ---- gradle dependencies
-gradle_path = "android/app/build.gradle"
-gradle = open(gradle_path, encoding="utf-8").read()
-deps = ['    implementation "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0"']
-if ads_on:
-    deps.append('    implementation "com.google.android.gms:play-services-ads:23.3.0"')
-new_gradle, n = re.subn(r"^dependencies \{\s*$", "dependencies {\n" + "\n".join(deps), gradle, count=1, flags=re.M)
-if n != 1:
-    fail("Could not find the dependencies block in android/app/build.gradle")
-open(gradle_path, "w", encoding="utf-8").write(new_gradle)
+# ---- gradle dependency (AdMob only when an AdMob ad is configured)
+if uses_admob:
+    gradle_path = "android/app/build.gradle"
+    gradle = open(gradle_path, encoding="utf-8").read()
+    new_gradle, n = re.subn(
+        r"^dependencies \{\s*$",
+        'dependencies {\n    implementation "com.google.android.gms:play-services-ads:23.3.0"',
+        gradle, count=1, flags=re.M,
+    )
+    if n != 1:
+        fail("Could not find the dependencies block in android/app/build.gradle")
+    open(gradle_path, "w", encoding="utf-8").write(new_gradle)
 
-# ---- AdMob application id (the SDK crashes without it, so only added when ads are on)
-if ads_on:
+    # AdMob application id (the SDK crashes without it)
     manifest_path = "android/app/src/main/AndroidManifest.xml"
     manifest = open(manifest_path, encoding="utf-8").read()
     meta = '    <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="%s"/>\n' % ads_app
@@ -162,6 +197,7 @@ if ads_on:
         open(manifest_path, "w", encoding="utf-8").write(manifest)
 
 print(
-    "Link mode: MainActivity written | menu items:", len(menu), "| ads:", ads_on,
-    "| pull-to-refresh:", app_ui["pullToRefresh"], "| runtime permissions:", [r["p"] for r in runtime],
+    "Link mode:", "link + code" if both else "link only", "| ads:", len(ads), "(admob: %s)" % uses_admob,
+    "| css/js files:", len(css_parts), "/", len(js_parts), "| pull-to-refresh:", app_ui["pullToRefresh"],
+    "| runtime permissions:", [r["p"] for r in runtime],
 )
