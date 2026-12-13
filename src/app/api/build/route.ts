@@ -38,11 +38,6 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: resolved.error || 'Invalid website link.' }, { status: 400 });
       }
       appUrl = resolved.url;
-      const uiCheck = sanitizeUiConfig(config);
-      if (!uiCheck.ui) {
-        return NextResponse.json({ error: uiCheck.error || 'Invalid app settings.' }, { status: 400 });
-      }
-      uiSettings = uiCheck.ui;
     } else {
       if (!Array.isArray(files) || files.length === 0) {
         return NextResponse.json({ error: 'Project has no files.' }, { status: 400 });
@@ -110,6 +105,14 @@ export async function POST(req: NextRequest) {
       ? Array.from(new Set(config.permissions.filter((p): p is string => typeof p === 'string' && PERMISSION_IDS.includes(p))))
       : [];
 
+    const uiCheck = sanitizeUiConfig(config);
+    if (!uiCheck.ui) {
+      return NextResponse.json({ error: uiCheck.error || 'Invalid app settings.' }, { status: 400 });
+    }
+    uiSettings = uiCheck.ui;
+    uiSettings.link = isUrlMode;
+    uiSettings.appHost = isUrlMode ? new URL(appUrl).hostname : 'localhost';
+
     const cleanConfig = {
       appName: config.appName.trim(),
       packageId: config.packageId.trim(),
@@ -127,7 +130,7 @@ export async function POST(req: NextRequest) {
       orientation,
       fullscreen: Boolean(config.fullscreen),
       permissions,
-      ...(isUrlMode && uiSettings ? { ui: uiSettings } : {}),
+      ui: uiSettings,
     };
     const configSha = await createBlob(JSON.stringify(cleanConfig, null, 2), 'utf-8');
     treeItems.push({ path: 'workspace/config.json', mode: '100644', type: 'blob', sha: configSha });
@@ -142,7 +145,7 @@ export async function POST(req: NextRequest) {
     const filesToSend = !isUrlMode
       ? files
       : isBothMode && Array.isArray(files)
-        ? files.filter((f) => /\.(css|js)$/i.test(String(f.path)))
+        ? files.filter((f) => /\.(css|js)$/i.test(String(f.path)) || String(f.path) === 'offline.html')
         : [];
     for (const file of filesToSend) {
       const safePath = sanitizeRelativePath(file.path);
