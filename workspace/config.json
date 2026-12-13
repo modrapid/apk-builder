@@ -1,0 +1,56 @@
+{
+  "appName": "Nibuo",
+  "packageId": "com.nibuo.app",
+  "versionName": "1.0.5",
+  "versionCode": 4,
+  "internetPermission": true,
+  "sourceType": "url",
+  "appUrl": "https://nibuo.com/",
+  "outputFormat": "apk",
+  "iconScale": 66,
+  "splashEnabled": false,
+  "splashColor": "#0f172a",
+  "splashDuration": 1500,
+  "orientation": "auto",
+  "fullscreen": false,
+  "permissions": [
+    "LOCATION",
+    "NOTIFICATIONS",
+    "FILES",
+    "VIBRATE",
+    "AUDIO_SETTINGS",
+    "BIOMETRIC"
+  ],
+  "ui": {
+    "menuEnabled": true,
+    "menuItems": [
+      {
+        "label": "Menu",
+        "icon": "☰",
+        "url": "https://nibuo.com/"
+      },
+      {
+        "label": "Home",
+        "icon": "🏠",
+        "url": "https://nibuo.com/"
+      },
+      {
+        "label": "Notification",
+        "icon": "🔔",
+        "url": "https://nibuo.com/notifications"
+      }
+    ],
+    "pullToRefresh": true,
+    "loadingBar": true,
+    "externalInBrowser": true,
+    "adsEnabled": false,
+    "adsTestMode": false,
+    "adsAppId": "",
+    "adsBannerId": "",
+    "adsInterstitialId": "",
+    "adsInterstitialEvery": 5,
+    "customCss": "",
+    "customJs": "",
+    "uiAccent": "#ffffff"
+  }
+}
