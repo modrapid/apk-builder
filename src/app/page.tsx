@@ -6,18 +6,19 @@ import {
   Code2, FolderOpen, Play, Settings, Hammer, Plus, Trash2, Upload,
   FileArchive, RefreshCw, Maximize2, Minimize2, CheckCircle2, XCircle,
   Loader2, Download, Lock, ExternalLink, Image as ImageIcon, Save,
-  Copy, History as HistoryIcon, PackageOpen, X, ChevronDown, LogOut, Palette, Smartphone, Layers, ShieldCheck, Info, Wrench, Link2, Zap,
+  Copy, History as HistoryIcon, PackageOpen, X, ChevronDown, LogOut, Palette, Smartphone, Layers, ShieldCheck, Info, Wrench, Link2, Zap, Sun, Moon, Monitor, FileText, Copy as CopyIcon,
 } from 'lucide-react';
 import {
   ApkProject, ProjectFile, ProjectConfig, BuildStatusResponse, BuildMeta, HistoryItem,
   OutputFormat, Orientation, SourceType, PERMISSION_OPTIONS, resolveAppUrl, bumpVersionName,
-  MenuItem, MENU_ICONS, MAX_MENU_ITEMS, MAX_CUSTOM_CODE, DEFAULT_UI_ACCENT, TEST_ADMOB, sanitizeUiConfig,
+  AdItem, AdType, newAd, AD_TYPE_LABELS, MAX_ADS, isLinkSource, DEFAULT_UI_ACCENT, TEST_ADMOB, sanitizeUiConfig,
   DEFAULT_ICON_SCALE, DEFAULT_SPLASH_COLOR, DEFAULT_SPLASH_DURATION,
   validatePackageId, sanitizeRelativePath,
 } from '@/lib/types';
 import { TEMPLATES, cloneTemplateFiles, DEFAULT_FILES } from '@/lib/templates';
 import { langFromPath } from '@/lib/highlight';
 import CodeEditor from '@/components/CodeEditor';
+import { PRIVACY, TERMS, ABOUT, APP_TAGLINE, APP_VERSION, LegalDoc } from '@/lib/legal';
 
 const STORAGE_KEY = 'pocket_apk_projects_v1';
 const AUTH_KEY = 'pocket_apk_password';
@@ -64,6 +65,32 @@ function sampleIconBackground(dataUrl: string): Promise<string> {
 }
 
 type TabId = 'editor' | 'files' | 'preview' | 'settings' | 'build';
+type CfgTab = 'app' | 'look' | 'access' | 'ads' | 'more';
+type ThemePref = 'light' | 'dark' | 'system';
+
+const STARTER_CSS = `/* This CSS is added to every page of your website inside the app.
+   Change colours, hide parts, restyle anything. Example:
+
+   .cookie-banner { display: none !important; }
+*/
+`;
+
+const STARTER_JS = `// This JavaScript runs on every page of your website after it loads.
+// You can change the page, add features, call your own APIs, anything a web page can do.
+//
+// Helpers for the Android app (window.ZappegApp):
+//   ZappegApp.toast("Hello")         show a short message
+//   ZappegApp.share("text or link")  open the share sheet
+//   ZappegApp.openExternal(url)      open a link in the phone's browser
+//   ZappegApp.copy("text")           copy text to the clipboard
+//   ZappegApp.vibrate(40)            vibrate for 40 ms
+//   ZappegApp.reload()               reload the page
+//   ZappegApp.exit()                 close the app
+//   ZappegApp.version()              the app's version name
+//
+// Example:
+// document.title = 'My App';
+`;
 
 const defaultConfig = (appName: string): ProjectConfig => ({
   appName,
@@ -82,18 +109,11 @@ const defaultConfig = (appName: string): ProjectConfig => ({
   permissions: [],
   sourceType: 'url',
   appUrl: '',
-  menuEnabled: false,
-  menuItems: [],
   pullToRefresh: false,
   loadingBar: true,
   externalInBrowser: true,
-  adsEnabled: false,
   adsAppId: '',
-  adsBannerId: '',
-  adsInterstitialId: '',
-  adsInterstitialEvery: 5,
-  customCss: '',
-  customJs: '',
+  ads: [],
   uiAccent: DEFAULT_UI_ACCENT,
 });
 
@@ -117,25 +137,18 @@ function normalizeConfig(raw: Partial<ProjectConfig> | undefined, fallbackName: 
     fullscreen: Boolean(raw.fullscreen),
     permissions: Array.isArray(raw.permissions) ? raw.permissions.filter((x): x is string => typeof x === 'string') : [],
     // projects saved before link mode existed (no sourceType) stay code projects
-    sourceType: raw.sourceType === 'url' ? 'url' : 'code',
+    sourceType: raw.sourceType === 'url' || raw.sourceType === 'both' ? raw.sourceType : 'code',
     appUrl: typeof raw.appUrl === 'string' ? raw.appUrl.slice(0, 2000) : '',
-    menuEnabled: Boolean(raw.menuEnabled),
-    menuItems: Array.isArray(raw.menuItems)
-      ? raw.menuItems
-          .filter((m: unknown): m is MenuItem => !!m && typeof m === 'object')
-          .slice(0, MAX_MENU_ITEMS)
-          .map((m: MenuItem) => ({ label: String(m.label ?? '').slice(0, 12), icon: String(m.icon ?? '🏠'), url: String(m.url ?? '').slice(0, 2000) }))
-      : [],
     pullToRefresh: Boolean(raw.pullToRefresh),
     loadingBar: raw.loadingBar !== false,
     externalInBrowser: raw.externalInBrowser !== false,
-    adsEnabled: Boolean(raw.adsEnabled),
     adsAppId: typeof raw.adsAppId === 'string' ? raw.adsAppId.slice(0, 60) : '',
-    adsBannerId: typeof raw.adsBannerId === 'string' ? raw.adsBannerId.slice(0, 60) : '',
-    adsInterstitialId: typeof raw.adsInterstitialId === 'string' ? raw.adsInterstitialId.slice(0, 60) : '',
-    adsInterstitialEvery: Number.isFinite(Number(raw.adsInterstitialEvery)) ? Math.min(50, Math.max(2, Math.floor(Number(raw.adsInterstitialEvery)))) : 5,
-    customCss: typeof raw.customCss === 'string' ? raw.customCss.slice(0, MAX_CUSTOM_CODE) : '',
-    customJs: typeof raw.customJs === 'string' ? raw.customJs.slice(0, MAX_CUSTOM_CODE) : '',
+    ads: Array.isArray(raw.ads)
+      ? raw.ads
+          .filter((a: unknown): a is Partial<AdItem> => !!a && typeof a === 'object')
+          .slice(0, MAX_ADS)
+          .map((a: Partial<AdItem>) => ({ ...newAd((a.type as AdType) || 'html'), ...a } as AdItem))
+      : [],
     uiAccent: typeof raw.uiAccent === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.uiAccent) ? raw.uiAccent : DEFAULT_UI_ACCENT,
     lastBuiltVersionName: typeof raw.lastBuiltVersionName === 'string' ? raw.lastBuiltVersionName : undefined,
     lastBuiltVersionCode: Number.isFinite(Number(raw.lastBuiltVersionCode)) && Number(raw.lastBuiltVersionCode) > 0 ? Math.floor(Number(raw.lastBuiltVersionCode)) : undefined,
@@ -165,12 +178,52 @@ function downloadBlob(blob: Blob, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+/** Collapsible settings section (closed by default, so a stray touch never flips a setting). */
+function Section({
+  id, icon, title, summary, show = true, open, onToggle, children,
+}: {
+  id: string;
+  icon: React.ReactNode;
+  title: string;
+  summary?: string;
+  show?: boolean;
+  open: boolean;
+  onToggle: (id: string) => void;
+  children?: React.ReactNode;
+}) {
+  if (!show) return null;
+  return (
+    <div className="card overflow-hidden !p-0">
+      <button
+        type="button"
+        onClick={() => onToggle(id)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
+      >
+        <span className="section-title">{icon}{title}</span>
+        <span className="flex min-w-0 items-center gap-2">
+          {summary && !open && <span className="max-w-[120px] truncate text-xs text-zinc-500">{summary}</span>}
+          <ChevronDown className={`h-4 w-4 shrink-0 text-zinc-500 transition-transform duration-300 ${open ? 'rotate-180' : ''}`} />
+        </span>
+      </button>
+      <div className={`grid transition-[grid-template-rows] duration-300 ease-out ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}>
+        <div className="overflow-hidden">
+          <div className={`space-y-4 px-4 pb-4 pt-1 transition-[visibility] duration-0 ${open ? '' : 'invisible delay-300'}`}>{children}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const AD_EMOJI: Record<AdType, string> = { admob_banner: '📢', admob_interstitial: '🖼️', html: '🧩', image: '🏞️' };
+
 export default function ApkBuilderApp() {
   const [password, setPassword] = useState<string>('');
   const [isUnlocked, setIsUnlocked] = useState<boolean>(false);
   const [authInput, setAuthInput] = useState<string>('');
 
   const [projects, setProjects] = useState<ApkProject[]>([]);
+  const [isLoaded, setIsLoaded] = useState<boolean>(false);
   const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [activeFilePath, setActiveFilePath] = useState<string>('index.html');
   const [activeTab, setActiveTab] = useState<TabId>('editor');
@@ -186,10 +239,18 @@ export default function ApkBuilderApp() {
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
 
   const [showNewProject, setShowNewProject] = useState<boolean>(false);
-  const [newProjectName, setNewProjectName] = useState<string>('New Android App');
+  const [newProjectName, setNewProjectName] = useState<string>('');
   const [newProjectTemplate, setNewProjectTemplate] = useState<string>('counter');
   const [showAllPerms, setShowAllPerms] = useState<boolean>(false);
-  const [newProjectSource, setNewProjectSource] = useState<SourceType>('url');
+  const [cfgTab, setCfgTab] = useState<CfgTab>('app');
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  const [openAdId, setOpenAdId] = useState<string | null>(null);
+  const [themePref, setThemePref] = useState<ThemePref>('dark');
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null);
+  const [previewKey, setPreviewKey] = useState<number>(0);
+  const toggleSection = (id: string) => setOpenSections((prev) => ({ ...prev, [id]: !prev[id] }));
+  const [newProjectSource, setNewProjectSource] = useState<SourceType | null>(null);
   const [newProjectUrl, setNewProjectUrl] = useState<string>('');
 
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
@@ -272,6 +333,35 @@ export default function ApkBuilderApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ---- theme (light / dark / system) ----
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('zappeg-theme');
+      if (saved === 'light' || saved === 'dark' || saved === 'system') setThemePref(saved);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const apply = () => {
+      const resolved = themePref === 'system' ? (mq.matches ? 'light' : 'dark') : themePref;
+      document.documentElement.setAttribute('data-theme', resolved);
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', resolved === 'light' ? '#f5f6f8' : '#09090b');
+    };
+    apply();
+    if (themePref === 'system') {
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+  }, [themePref]);
+
+  const chooseTheme = (t: ThemePref) => {
+    setThemePref(t);
+    try {
+      localStorage.setItem('zappeg-theme', t);
+    } catch {}
+  };
+
   useEffect(() => {
     const savedPass = localStorage.getItem(AUTH_KEY);
     if (savedPass) {
@@ -292,28 +382,11 @@ export default function ApkBuilderApp() {
           setProjects(parsed);
           setActiveProjectId(parsed[0].id);
           setActiveFilePath(parsed[0].files[0]?.path || 'index.html');
-          return;
         }
       } catch {}
     }
-
-    const initial: ApkProject = {
-      id: 'proj-' + Date.now(),
-      updatedAt: Date.now(),
-      config: {
-        appName: 'My Pocket App',
-        packageId: 'com.personal.pocketapp',
-        versionName: '1.0.0',
-        versionCode: 1,
-        internetPermission: true,
-        buildType: 'debug',
-        sourceType: 'url',
-        appUrl: '',
-      },
-      files: cloneTemplateFiles('counter'),
-    };
-    setProjects([initial]);
-    setActiveProjectId(initial.id);
+    // no project is created automatically: the user starts one on purpose
+    setIsLoaded(true);
   }, []);
 
   projectsRef.current = projects;
@@ -412,26 +485,44 @@ export default function ApkBuilderApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
 
+  const openNewProject = (preset: SourceType | null = null) => {
+    setNewProjectName('');
+    setNewProjectTemplate('counter');
+    setNewProjectSource(preset);
+    setNewProjectUrl('');
+    setShowNewProject(true);
+  };
+
   const createProject = () => {
-    const name = newProjectName.trim().slice(0, 50) || 'New Android App';
+    if (!newProjectSource) return showToast('Choose how to build your app first');
+    const name = newProjectName.trim().slice(0, 50) || 'Untitled app';
     let appUrl = '';
-    if (newProjectSource === 'url' && newProjectUrl.trim()) {
+    if (newProjectSource !== 'code' && newProjectUrl.trim()) {
       const r = resolveAppUrl(newProjectUrl);
       if (!r.url) return showToast(r.error || 'Invalid link');
       appUrl = r.url;
     }
+    const files: ProjectFile[] =
+      newProjectSource === 'code'
+        ? cloneTemplateFiles(newProjectTemplate)
+        : newProjectSource === 'both'
+          ? [
+              { path: 'custom.css', content: STARTER_CSS, isBinary: false, mimeType: 'text/css' },
+              { path: 'custom.js', content: STARTER_JS, isBinary: false, mimeType: 'text/javascript' },
+            ]
+          : [];
     const newProj: ApkProject = {
       id: 'proj-' + Date.now(),
       updatedAt: Date.now(),
       config: { ...defaultConfig(name), sourceType: newProjectSource, appUrl },
-      files: cloneTemplateFiles(newProjectSource === 'url' ? 'counter' : newProjectTemplate),
+      files,
     };
     saveProjectsToStorage([newProj, ...projects]);
     setActiveProjectId(newProj.id);
-    setActiveFilePath('index.html');
+    setActiveFilePath(files[0]?.path || 'index.html');
     setActiveTab('editor');
     setShowNewProject(false);
-    showToast('Created new project');
+    showToast('Project created');
   };
 
   const handleCreateFile = () => {
@@ -621,7 +712,8 @@ export default function ApkBuilderApp() {
       showToast('Enter an app name before building');
       return;
     }
-    const isLink = project.config.sourceType === 'url';
+    const isLink = isLinkSource(project.config);
+    const isBoth = project.config.sourceType === 'both';
     let buildConfig: ProjectConfig = project.config;
     if (isLink) {
       const r = resolveAppUrl(project.config.appUrl);
@@ -630,8 +722,9 @@ export default function ApkBuilderApp() {
         showToast(r.error || 'Enter your website link first');
         return;
       }
-      const uiCheck = sanitizeUiConfig(project.config, r.url);
+      const uiCheck = sanitizeUiConfig(project.config);
       if (!uiCheck.ui) {
+        setCfgTab('ads');
         setActiveTab('settings');
         showToast(uiCheck.error || 'Check the app settings');
         return;
@@ -654,7 +747,7 @@ export default function ApkBuilderApp() {
       const res = await fetch('/api/build', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-app-password': password },
-        body: JSON.stringify({ config: buildConfig, files: isLink ? [] : project.files }),
+        body: JSON.stringify({ config: buildConfig, files: isBoth ? project.files.filter((f) => /\.(css|js)$/i.test(f.path)) : isLink ? [] : project.files }),
       });
 
       const data = await res.json();
@@ -803,15 +896,11 @@ export default function ApkBuilderApp() {
 
   const handleDeleteProject = () => {
     if (!currentProject) return;
-    if (projects.length <= 1) {
-      showToast("You can't delete your only project");
-      return;
-    }
     if (!confirm(`Delete "${currentProject.config.appName || 'this project'}"? This cannot be undone.`)) return;
     const remaining = projects.filter((p) => p.id !== currentProject.id);
     saveProjectsToStorage(remaining);
-    setActiveProjectId(remaining[0].id);
-    setActiveFilePath(remaining[0].files[0]?.path || 'index.html');
+    setActiveProjectId(remaining[0]?.id ?? '');
+    setActiveFilePath(remaining[0]?.files[0]?.path || 'index.html');
     setActiveTab('editor');
     showToast('Project deleted');
   };
@@ -831,11 +920,12 @@ export default function ApkBuilderApp() {
           <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(60%_100%_at_50%_0%,rgba(16,185,129,0.18),transparent)]" />
           <form onSubmit={handleUnlock} className="card relative w-full max-w-sm space-y-5 p-6">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-emerald-600 text-zinc-950 shadow-[0_10px_30px_-10px_rgba(16,185,129,0.8)]">
-              <Lock className="h-6 w-6" />
+              <Zap className="h-6 w-6" />
             </div>
             <div>
-              <h1 className="text-xl font-bold tracking-tight">PocketAPK Builder</h1>
-              <p className="mt-1 text-sm text-zinc-400">Enter your personal access password to unlock.</p>
+              <h1 className="text-xl font-bold tracking-tight">Zappeg</h1>
+              <p className="mt-0.5 text-sm font-medium text-emerald-400">{APP_TAGLINE}</p>
+              <p className="mt-3 text-sm text-zinc-400">Enter your access password to continue.</p>
             </div>
             <input
               type="password"
@@ -854,9 +944,8 @@ export default function ApkBuilderApp() {
     );
   }
 
-  if (!currentProject) return null;
-
-  const cfg = currentProject.config;
+  const cfg: ProjectConfig = currentProject?.config ?? defaultConfig('');
+  const tabNow: TabId | null = currentProject ? activeTab : null;
   const outputFormat: OutputFormat = cfg.outputFormat === 'aab' ? 'aab' : 'apk';
   const iconScale = cfg.iconScale ?? DEFAULT_ICON_SCALE;
   const splashEnabled = Boolean(cfg.splashEnabled);
@@ -864,7 +953,29 @@ export default function ApkBuilderApp() {
   const splashDuration = cfg.splashDuration ?? DEFAULT_SPLASH_DURATION;
   const orientation: Orientation = cfg.orientation ?? 'auto';
   const permissions: string[] = cfg.permissions ?? [];
-  const isLinkMode = cfg.sourceType === 'url';
+  const isLinkMode = isLinkSource(cfg);
+  const isBothMode = cfg.sourceType === 'both';
+  const isLinkOnly = cfg.sourceType === 'url';
+  const cfgTabNow: CfgTab = cfgTab === 'ads' && !isLinkMode ? 'app' : cfgTab;
+  const ads: AdItem[] = cfg.ads ?? [];
+  const updateAd = (id: string, patch: Partial<AdItem>) => setConfig({ ads: ads.map((a) => (a.id === id ? { ...a, ...patch } : a)) });
+  const addAd = (type: AdType) => {
+    if (ads.length >= MAX_ADS) return showToast(`At most ${MAX_ADS} ads`);
+    const ad = newAd(type);
+    setConfig({ ads: [...ads, ad] });
+    setOpenAdId(ad.id);
+  };
+  const removeAd = (id: string) => {
+    if (!confirm('Delete this ad?')) return;
+    setConfig({ ads: ads.filter((a) => a.id !== id) });
+  };
+  const duplicateAd = (id: string) => {
+    const src = ads.find((a) => a.id === id);
+    if (!src || ads.length >= MAX_ADS) return;
+    const copy: AdItem = { ...src, id: newAd(src.type).id, name: `${src.name} copy`.slice(0, 40) };
+    setConfig({ ads: [...ads, copy] });
+    setOpenAdId(copy.id);
+  };
   const linkCheck = resolveAppUrl(cfg.appUrl);
   const isBuilding = isTriggering || buildStatus?.status === 'in_progress' || buildStatus?.status === 'queued';
 
@@ -874,65 +985,163 @@ export default function ApkBuilderApp() {
         <div className="flex items-center justify-between gap-3 px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 text-zinc-950 shadow-[0_8px_20px_-8px_rgba(16,185,129,0.8)]">
-              <Hammer className="h-5 w-5" />
+              <Zap className="h-5 w-5" />
             </div>
             <div className="relative min-w-0">
-              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-500">PocketAPK</div>
-              <select
-                aria-label="Project"
-                value={currentProject.id}
-                onChange={(e) => {
-                  const p = projects.find((x) => x.id === e.target.value);
-                  if (p) {
-                    setActiveProjectId(p.id);
-                    setActiveFilePath(p.files[0]?.path || 'index.html');
-                  }
-                }}
-                className="max-w-[150px] appearance-none truncate bg-transparent pr-5 text-[15px] font-semibold leading-tight text-zinc-100 outline-none"
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>{p.config.appName.trim() || 'Untitled app'}</option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute bottom-1 right-0 h-4 w-4 text-zinc-500" />
+              <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-zinc-500">Zappeg</div>
+              {currentProject ? (
+                <>
+                  <select
+                    aria-label="Project"
+                    value={currentProject.id}
+                    onChange={(e) => {
+                      const p = projects.find((x) => x.id === e.target.value);
+                      if (p) {
+                        setActiveProjectId(p.id);
+                        setActiveFilePath(p.files[0]?.path || 'index.html');
+                      }
+                    }}
+                    className="max-w-[140px] appearance-none truncate bg-transparent pr-5 text-[15px] font-semibold leading-tight text-zinc-100 outline-none"
+                  >
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>{p.config.appName.trim() || 'Untitled app'}</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute bottom-1 right-0 h-4 w-4 text-zinc-500" />
+                </>
+              ) : (
+                <div className="text-[15px] font-semibold leading-tight text-zinc-100">No project yet</div>
+              )}
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <button
-              onClick={() => {
-                setNewProjectName('New Android App');
-                setNewProjectTemplate('counter');
-                setNewProjectSource('url');
-                setNewProjectUrl('');
-                setShowNewProject(true);
-              }}
-              aria-label="New project"
-              className="btn btn-secondary btn-icon"
-            >
+            <button onClick={() => openNewProject()} aria-label="New project" className="btn btn-secondary btn-icon">
               <Plus className="h-4 w-4" />
             </button>
+            {currentProject && (
+              <button
+                onClick={() => { flushStorage(); showToast('Project saved on this device'); }}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${saveState === 'saved' ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/25 bg-amber-500/10 text-amber-300'}`}
+              >
+                {saveState === 'saved' ? <Save className="h-3.5 w-3.5" /> : <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {saveState === 'saved' ? 'Saved' : 'Saving'}
+              </button>
+            )}
             <button
-              onClick={() => { flushStorage(); showToast('Project saved on this device'); }}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${saveState === 'saved' ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300' : 'border-amber-500/25 bg-amber-500/10 text-amber-300'}`}
+              onClick={() => setMenuOpen(!menuOpen)}
+              aria-label="Menu"
+              aria-expanded={menuOpen}
+              className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-colors duration-300 ${menuOpen ? 'border-emerald-500/40 bg-emerald-500/15' : 'border-white/[0.08] bg-zinc-800/80'}`}
             >
-              {saveState === 'saved' ? <Save className="h-3.5 w-3.5" /> : <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              {saveState === 'saved' ? 'Saved' : 'Saving'}
+              <span className="relative block h-3.5 w-[18px]">
+                <span className={`menu-bar absolute left-0 top-0 h-[2px] w-full rounded-full bg-zinc-100 ${menuOpen ? 'translate-y-[6px] rotate-45' : ''}`} />
+                <span className={`menu-bar absolute left-0 top-[6px] h-[2px] rounded-full bg-zinc-100 ${menuOpen ? 'w-0 opacity-0' : 'w-3/4'}`} />
+                <span className={`menu-bar absolute left-0 top-[12px] h-[2px] w-full rounded-full bg-zinc-100 ${menuOpen ? '-translate-y-[6px] -rotate-45' : ''}`} />
+              </span>
             </button>
           </div>
         </div>
       </header>
 
+      {menuOpen && (
+        <>
+          <div className="fixed inset-0 z-[65] animate-fade-in bg-black/40 backdrop-blur-[2px]" onClick={() => setMenuOpen(false)} />
+          <div className="fixed right-3 top-[calc(env(safe-area-inset-top,0px)+62px)] z-[70] w-[19rem] max-w-[calc(100vw-24px)] origin-top-right animate-menu-in overflow-hidden rounded-3xl border border-white/10 bg-zinc-900/95 p-2 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.6)] backdrop-blur-xl">
+            <div className="flex items-center gap-3 px-3 pb-3 pt-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-emerald-600 text-zinc-950 shadow-[0_8px_20px_-8px_rgba(16,185,129,0.8)]">
+                <Zap className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-base font-bold tracking-tight text-zinc-100">Zappeg</div>
+                <div className="truncate text-[11px] text-zinc-500">{APP_TAGLINE}</div>
+              </div>
+            </div>
+
+            <div className="px-2 pb-2">
+              <div className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">Theme</div>
+              <div className="relative grid grid-cols-3 rounded-2xl bg-zinc-800/70 p-1">
+                <span
+                  className="pointer-events-none absolute bottom-1 left-1 top-1 w-[calc((100%-8px)/3)] rounded-xl bg-emerald-500 shadow-[0_6px_16px_-6px_rgba(16,185,129,0.8)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  style={{ transform: `translateX(${(['light', 'dark', 'system'] as ThemePref[]).indexOf(themePref) * 100}%)` }}
+                />
+                {([
+                  { id: 'light', label: 'Light', Icon: Sun },
+                  { id: 'dark', label: 'Dark', Icon: Moon },
+                  { id: 'system', label: 'Auto', Icon: Monitor },
+                ] as { id: ThemePref; label: string; Icon: typeof Sun }[]).map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => chooseTheme(id)}
+                    className={`relative z-10 flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors duration-300 ${themePref === id ? 'text-zinc-950' : 'text-zinc-400'}`}
+                  >
+                    <Icon className="h-3.5 w-3.5" /> {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="my-1 h-px bg-white/[0.06]" />
+            {[
+              ...(currentProject ? [{ icon: Settings, label: 'Project settings', run: () => setActiveTab('settings') }] : []),
+              { icon: ShieldCheck, label: 'Privacy Policy', run: () => setLegalDoc(PRIVACY) },
+              { icon: FileText, label: 'Terms of Use', run: () => setLegalDoc(TERMS) },
+              { icon: Info, label: 'About Zappeg', run: () => setLegalDoc(ABOUT) },
+              { icon: LogOut, label: 'Lock app', run: handleLock },
+            ].map((item, i) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={() => { setMenuOpen(false); item.run(); }}
+                  style={{ animationDelay: `${90 + i * 45}ms` }}
+                  className="group flex w-full animate-item-in items-center gap-3 rounded-2xl px-3 py-3 text-left text-sm font-medium text-zinc-200 transition-colors hover:bg-white/[0.06] active:bg-white/10"
+                >
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-800/80 text-zinc-400 transition-colors group-hover:bg-emerald-500/15 group-hover:text-emerald-400">
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  {item.label}
+                </button>
+              );
+            })}
+            <div className="px-3 pb-2 pt-2 text-[10px] text-zinc-600">Zappeg v{APP_VERSION}</div>
+          </div>
+        </>
+      )}
+
+      {legalDoc && (
+        <div className="fixed inset-0 z-[80] flex animate-fade-in items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center" onClick={() => setLegalDoc(null)}>
+          <div className="max-h-[86%] w-full max-w-md animate-sheet-in overflow-y-auto rounded-t-[28px] border border-white/[0.08] bg-zinc-900 p-5 pb-8 shadow-2xl sm:rounded-[28px]" onClick={(e) => e.stopPropagation()}>
+            <div className="mx-auto -mt-1 mb-3 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
+            <div className="mb-1 flex items-center justify-between">
+              <h2 className="text-lg font-bold tracking-tight">{legalDoc.title}</h2>
+              <button onClick={() => setLegalDoc(null)} aria-label="Close" className="btn btn-secondary btn-icon"><X className="h-4 w-4" /></button>
+            </div>
+            {legalDoc.updated && <p className="mb-4 text-xs text-zinc-500">{legalDoc.updated}</p>}
+            <div className="space-y-4">
+              {legalDoc.sections.map((sec) => (
+                <div key={sec.heading}>
+                  <h3 className="mb-1 text-sm font-semibold text-zinc-100">{sec.heading}</h3>
+                  <p className="whitespace-pre-line text-sm leading-relaxed text-zinc-400">{sec.body}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {toast && (
-        <div className="pointer-events-none fixed left-1/2 top-20 z-[60] -translate-x-1/2 rounded-full border border-white/10 bg-zinc-800/95 px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-2xl backdrop-blur">
+        <div className="pointer-events-none fixed left-1/2 top-20 z-[90] -translate-x-1/2 animate-fade-in rounded-full border border-white/10 bg-zinc-800/95 px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-2xl backdrop-blur">
           {toast}
         </div>
       )}
 
       {showNewProject && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center" onClick={() => setShowNewProject(false)}>
+        <div className="fixed inset-0 z-50 flex animate-fade-in items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center" onClick={() => setShowNewProject(false)}>
           <div
-            className="max-h-[88%] w-full max-w-md space-y-5 overflow-y-auto rounded-t-[28px] border border-white/[0.08] bg-zinc-900 p-5 pb-8 shadow-2xl sm:rounded-[28px]"
+            className="max-h-[90%] w-full max-w-md animate-sheet-in space-y-5 overflow-y-auto rounded-t-[28px] border border-white/[0.08] bg-zinc-900 p-5 pb-8 shadow-2xl sm:rounded-[28px]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mx-auto -mt-1 h-1 w-10 rounded-full bg-zinc-700 sm:hidden" />
@@ -948,23 +1157,36 @@ export default function ApkBuilderApp() {
                 type="text"
                 value={newProjectName}
                 maxLength={50}
+                placeholder="My app"
                 onChange={(e) => setNewProjectName(e.target.value)}
                 className="input !text-base"
               />
             </div>
             <div>
-              <div className="field-label">App source</div>
-              <div className="grid grid-cols-2 gap-2">
-                <button type="button" onClick={() => setNewProjectSource('url')} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${newProjectSource === 'url' ? 'seg-on' : 'seg-off'}`}>
-                  🔗 Website link
-                </button>
-                <button type="button" onClick={() => setNewProjectSource('code')} className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition ${newProjectSource === 'code' ? 'seg-on' : 'seg-off'}`}>
-                  &lt;/&gt; Code
-                </button>
+              <div className="field-label">How do you want to build it?</div>
+              <div className="space-y-2">
+                {([
+                  { id: 'url', emoji: '🔗', title: 'Website link', desc: 'Paste a link, get an app. No code needed.' },
+                  { id: 'code', emoji: '</>', title: 'Code', desc: 'Build from your own HTML, CSS and JavaScript.' },
+                  { id: 'both', emoji: '⚡', title: 'Link + Code', desc: 'Your website plus your own CSS / JS added on top.' },
+                ] as { id: SourceType; emoji: string; title: string; desc: string }[]).map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => setNewProjectSource(o.id)}
+                    className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${newProjectSource === o.id ? 'seg-on' : 'seg-off'}`}
+                  >
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-800/80 text-lg font-bold">{o.emoji}</span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-zinc-100">{o.title}</span>
+                      <span className="block text-xs text-zinc-400">{o.desc}</span>
+                    </span>
+                  </button>
+                ))}
               </div>
             </div>
-            {newProjectSource === 'url' && (
-              <div>
+            {(newProjectSource === 'url' || newProjectSource === 'both') && (
+              <div className="animate-fade-in">
                 <label className="field-label">Website link</label>
                 <input
                   type="url"
@@ -980,35 +1202,68 @@ export default function ApkBuilderApp() {
               </div>
             )}
             {newProjectSource === 'code' && (
-            <div>
-              <div className="field-label">Template</div>
-              <div className="space-y-2">
-                {TEMPLATES.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setNewProjectTemplate(t.id)}
-                    className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${newProjectTemplate === t.id ? 'seg-on' : 'seg-off'}`}
-                  >
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-800/80 text-2xl">{t.emoji}</span>
-                    <span className="min-w-0">
-                      <span className="block text-sm font-semibold text-zinc-100">{t.name}</span>
-                      <span className="block text-xs text-zinc-400">{t.description}</span>
-                    </span>
-                  </button>
-                ))}
+              <div className="animate-fade-in">
+                <div className="field-label">Template</div>
+                <div className="space-y-2">
+                  {TEMPLATES.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setNewProjectTemplate(t.id)}
+                      className={`flex w-full items-center gap-3 rounded-2xl border p-3 text-left transition ${newProjectTemplate === t.id ? 'seg-on' : 'seg-off'}`}
+                    >
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-800/80 text-2xl">{t.emoji}</span>
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-zinc-100">{t.name}</span>
+                        <span className="block text-xs text-zinc-400">{t.description}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
             )}
-            <button onClick={createProject} className="btn btn-primary btn-lg w-full">
-              Create project
+            <button onClick={createProject} disabled={!newProjectSource} className="btn btn-primary btn-lg w-full">
+              {newProjectSource ? 'Create project' : 'Choose an option above'}
             </button>
           </div>
         </div>
       )}
 
       <main className="flex-1 overflow-y-auto">
-        {activeTab === 'editor' && isLinkMode && (
+        {isLoaded && !currentProject && (
+          <div className="mx-auto flex min-h-full w-full max-w-md flex-col justify-center gap-6 p-5">
+            <div className="text-center">
+              <div className="mx-auto flex h-20 w-20 animate-float items-center justify-center rounded-3xl bg-gradient-to-br from-emerald-400 to-emerald-600 text-zinc-950 shadow-[0_18px_40px_-14px_rgba(16,185,129,0.9)]">
+                <Zap className="h-10 w-10" />
+              </div>
+              <h1 className="mt-5 text-2xl font-bold tracking-tight">Welcome to Zappeg</h1>
+              <p className="mt-1.5 text-sm text-zinc-400">{APP_TAGLINE}</p>
+            </div>
+            <div className="space-y-2.5">
+              {([
+                { id: 'url', emoji: '🔗', title: 'Website link', desc: 'Paste a link, get an app.' },
+                { id: 'code', emoji: '</>', title: 'Code', desc: 'Build from your own HTML, CSS and JS.' },
+                { id: 'both', emoji: '⚡', title: 'Link + Code', desc: 'Your website plus your own code on top.' },
+              ] as { id: SourceType; emoji: string; title: string; desc: string }[]).map((o, i) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => openNewProject(o.id)}
+                  style={{ animationDelay: `${i * 70}ms` }}
+                  className="card flex w-full animate-item-in items-center gap-3 text-left transition active:scale-[0.99]"
+                >
+                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-zinc-800/80 text-xl font-bold">{o.emoji}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold text-zinc-100">{o.title}</span>
+                    <span className="block text-xs text-zinc-400">{o.desc}</span>
+                  </span>
+                  <Plus className="h-4 w-4 text-zinc-500" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {tabNow === 'editor' && isLinkOnly && (
           <div className="space-y-4 p-4 pb-10">
             <div className="card space-y-4">
               <h2 className="section-title"><Link2 className="h-3.5 w-3.5" /> Website link</h2>
@@ -1052,8 +1307,28 @@ export default function ApkBuilderApp() {
           </div>
         )}
 
-        {activeTab === 'editor' && !isLinkMode && (
+        {tabNow === 'editor' && !isLinkOnly && (
           <div className="flex flex-col h-full">
+            {isBothMode && (
+              <div className="shrink-0 border-b border-white/[0.06] bg-zinc-950 px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <Link2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                  <input
+                    type="url"
+                    inputMode="url"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={cfg.appUrl ?? ''}
+                    onChange={(e) => setConfig({ appUrl: e.target.value })}
+                    placeholder="https://your-website.com"
+                    className="input !py-2 !text-sm"
+                  />
+                </div>
+                {(cfg.appUrl ?? '').trim() && linkCheck.error && <p className="mt-1 pl-6 text-xs text-rose-400">{linkCheck.error}</p>}
+                <p className="mt-1 pl-6 text-[11px] text-zinc-500">Your .css and .js files below are added to every page of this website.</p>
+              </div>
+            )}
             <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.06] bg-zinc-950 px-3 py-2">
               {currentProject.files.filter((f) => !f.isBinary).map((f) => (
                 <button
@@ -1088,7 +1363,7 @@ export default function ApkBuilderApp() {
           </div>
         )}
 
-        {activeTab === 'files' && isLinkMode && (
+        {tabNow === 'files' && isLinkOnly && (
           <div className="p-4">
             <div className="card space-y-3 text-center">
               <FolderOpen className="mx-auto h-8 w-8 text-zinc-600" />
@@ -1098,7 +1373,7 @@ export default function ApkBuilderApp() {
           </div>
         )}
 
-        {activeTab === 'files' && !isLinkMode && (
+        {tabNow === 'files' && !isLinkOnly && (
           <div className="p-4 space-y-4">
             <div className="grid grid-cols-2 gap-2">
               <button onClick={handleCreateFile} className="card flex flex-col items-center justify-center gap-2 !p-4 text-xs font-medium text-zinc-200 transition active:scale-[0.98] hover:border-white/15">
@@ -1144,12 +1419,12 @@ export default function ApkBuilderApp() {
           </div>
         )}
 
-        {activeTab === 'preview' && (
+        {tabNow === 'preview' && (
           <div className={previewFullScreen ? 'fixed inset-0 z-50 bg-zinc-950 flex flex-col' : 'flex flex-col h-full'}>
             <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-zinc-950 px-4 py-2.5">
               <span className="section-title"><Smartphone className="h-3.5 w-3.5" /> Live preview</span>
               <div className="flex items-center gap-2">
-                <button onClick={buildLivePreview} className="btn btn-secondary btn-sm">
+                <button onClick={() => { buildLivePreview(); setPreviewKey((k) => k + 1); }} className="btn btn-secondary btn-sm">
                   <RefreshCw className="w-3.5 h-3.5" /> Reload
                 </button>
                 <button onClick={() => setPreviewFullScreen(!previewFullScreen)} aria-label="Toggle fullscreen preview" className="btn btn-secondary btn-sm !px-2">
@@ -1183,15 +1458,35 @@ export default function ApkBuilderApp() {
                 )}
               </div>
             ) : (
-              <iframe title="App Live Preview" sandbox="allow-scripts allow-forms allow-modals" srcDoc={previewSrcDoc} className="flex-1 w-full bg-white border-0" />
+              <iframe key={previewKey} title="App Live Preview" sandbox="allow-scripts allow-forms allow-modals" srcDoc={previewSrcDoc} className="flex-1 w-full bg-[#ffffff] border-0" />
             )}
           </div>
         )}
 
-        {activeTab === 'settings' && (
-          <div className="p-4 space-y-4 pb-10">
-            <div className="card space-y-4">
-              <h2 className="section-title"><Info className="h-3.5 w-3.5" /> Android App Metadata</h2>
+        {tabNow === 'settings' && (
+          <div className="pb-10">
+            <div className="sticky top-0 z-10 border-b border-white/[0.06] bg-zinc-950/90 px-4 py-2.5 backdrop-blur-xl">
+              <div className="flex gap-2 overflow-x-auto">
+                {([
+                  { id: 'app', label: 'App', Icon: Info },
+                  { id: 'look', label: 'Look', Icon: Palette },
+                  { id: 'access', label: 'Access', Icon: ShieldCheck },
+                  ...(isLinkMode ? [{ id: 'ads', label: 'Ads', Icon: Zap }] : []),
+                  { id: 'more', label: 'More', Icon: Settings },
+                ] as { id: CfgTab; label: string; Icon: typeof Info }[]).map(({ id, label, Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setCfgTab(id)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all duration-200 ${cfgTabNow === id ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300' : 'border-white/[0.07] bg-zinc-900/60 text-zinc-400'}`}
+                  >
+                    <Icon className="h-3.5 w-3.5" /> {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-3 p-4">
+            <Section id="meta" show={cfgTabNow === 'app'} open={Boolean(openSections['meta'])} onToggle={toggleSection} icon={<Info className="h-3.5 w-3.5" />} title="Android App Metadata" summary={cfg.appName}>
               <div>
                 <label className="field-label">Application Name</label>
                 <input
@@ -1243,10 +1538,9 @@ export default function ApkBuilderApp() {
                   className="switch"
                 />
               </label>
-            </div>
+                        </Section>
 
-            <div className="card space-y-4">
-              <h2 className="section-title"><Layers className="h-3.5 w-3.5" /> Build Output</h2>
+            <Section id="output" show={cfgTabNow === 'app'} open={Boolean(openSections['output'])} onToggle={toggleSection} icon={<Layers className="h-3.5 w-3.5" />} title="Build Output" summary={`${cfg.buildType === 'release' ? 'Release' : 'Debug'} · ${outputFormat.toUpperCase()}`}>
               <div>
                 <div className="field-label">Build Type</div>
                 <div className="grid grid-cols-2 gap-2">
@@ -1290,10 +1584,9 @@ export default function ApkBuilderApp() {
                   <p className="text-[11px] text-amber-300/80 mt-2">AAB needs the Signed Release type, so it was switched for you.</p>
                 )}
               </div>
-            </div>
+                        </Section>
 
-            <div className="card space-y-4">
-              <h2 className="section-title"><Palette className="h-3.5 w-3.5" /> Icon</h2>
+            <Section id="icon" show={cfgTabNow === 'look'} open={Boolean(openSections['icon'])} onToggle={toggleSection} icon={<Palette className="h-3.5 w-3.5" />} title="Icon" summary={cfg.iconBase64 ? 'Custom' : 'Default'}>
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm font-medium text-zinc-100">Launcher Icon</div>
@@ -1360,10 +1653,9 @@ export default function ApkBuilderApp() {
               ) : (
                 <p className="text-xs text-zinc-500">Choose a PNG icon to see a live launcher preview.</p>
               )}
-            </div>
+                        </Section>
 
-            <div className="card space-y-4">
-              <h2 className="section-title"><Smartphone className="h-3.5 w-3.5" /> Splash Screen</h2>
+            <Section id="splash" show={cfgTabNow === 'look'} open={Boolean(openSections['splash'])} onToggle={toggleSection} icon={<Smartphone className="h-3.5 w-3.5" />} title="Splash Screen" summary={splashEnabled ? 'On' : 'Off'}>
               <label className="flex items-center justify-between">
                 <div>
                   <div className="text-sm font-medium text-zinc-100">Show splash screen</div>
@@ -1423,15 +1715,14 @@ export default function ApkBuilderApp() {
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={cfg.iconBase64} alt="" style={{ width: 44, height: 44, objectFit: 'contain', borderRadius: 10 }} />
                     ) : (
-                      <span className="text-[10px] text-white/60">no icon</span>
+                      <span className="text-[10px] text-[#ffffff99]">no icon</span>
                     )}
                   </div>
                 </>
               )}
-            </div>
+                        </Section>
 
-            <div className="card space-y-4">
-              <h2 className="section-title"><Smartphone className="h-3.5 w-3.5" /> Screen</h2>
+            <Section id="screen" show={cfgTabNow === 'look'} open={Boolean(openSections['screen'])} onToggle={toggleSection} icon={<Smartphone className="h-3.5 w-3.5" />} title="Screen" summary={`${orientation}${cfg.fullscreen ? ' · fullscreen' : ''}`}>
               <div>
                 <div className="field-label">Orientation</div>
                 <div className="grid grid-cols-3 gap-2">
@@ -1459,10 +1750,9 @@ export default function ApkBuilderApp() {
                   className="switch"
                 />
               </label>
-            </div>
+                        </Section>
 
-            <div className="card space-y-3">
-              <h2 className="section-title"><ShieldCheck className="h-3.5 w-3.5" /> Extra Permissions</h2>
+            <Section id="perms" show={cfgTabNow === 'access'} open={Boolean(openSections['perms'])} onToggle={toggleSection} icon={<ShieldCheck className="h-3.5 w-3.5" />} title="Extra Permissions" summary={`${permissions.length} selected`}>
               {PERMISSION_OPTIONS.filter((perm) => showAllPerms || perm.featured || permissions.includes(perm.id)).map((perm) => (
                 <label key={perm.id} className="flex items-center justify-between">
                   <div>
@@ -1490,185 +1780,218 @@ export default function ApkBuilderApp() {
               >
                 {showAllPerms ? 'Show less' : `See all (${PERMISSION_OPTIONS.length})`}
               </button>
-            </div>
+                        </Section>
 
-            {isLinkMode && (
-              <>
-                <div className="card space-y-3">
-                  <h2 className="section-title"><Layers className="h-3.5 w-3.5" /> Bottom menu</h2>
-                  <label className="flex items-center justify-between">
-                    <div>
-                      <div className="text-sm font-medium text-zinc-100">Show menu bar</div>
-                      <div className="text-xs text-zinc-500">Native bar at the bottom (2-{MAX_MENU_ITEMS} items)</div>
+            <Section id="behaviour" show={cfgTabNow === 'access' && isLinkMode} open={Boolean(openSections['behaviour'])} onToggle={toggleSection} icon={<Wrench className="h-3.5 w-3.5" />} title="App behaviour" summary={cfg.pullToRefresh ? 'Refresh on' : 'Default'}>
+              <label className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium text-zinc-100">Loading bar</div>
+                  <div className="text-xs text-zinc-500">Thin bar at the top while a page loads</div>
+                </div>
+                <input type="checkbox" checked={cfg.loadingBar !== false} onChange={(e) => setConfig({ loadingBar: e.target.checked })} className="switch" />
+              </label>
+              <label className="flex items-center justify-between">
+                <div className="pr-3">
+                  <div className="text-sm font-medium text-zinc-100">Pull to refresh</div>
+                  <div className="text-xs text-zinc-500">Only from the top-right corner of the screen, so your website's own swipe gestures keep working everywhere else</div>
+                </div>
+                <input type="checkbox" checked={Boolean(cfg.pullToRefresh)} onChange={(e) => setConfig({ pullToRefresh: e.target.checked })} className="switch" />
+              </label>
+              <label className="flex items-center justify-between">
+                <div className="pr-3">
+                  <div className="text-sm font-medium text-zinc-100">Open other websites in browser</div>
+                  <div className="text-xs text-zinc-500">Links to other domains leave the app</div>
+                </div>
+                <input type="checkbox" checked={cfg.externalInBrowser !== false} onChange={(e) => setConfig({ externalInBrowser: e.target.checked })} className="switch" />
+              </label>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-medium text-zinc-100">Loading colour</div>
+                  <div className="text-xs text-zinc-500">Loading bar and refresh spinner</div>
+                </div>
+                <input type="color" value={cfg.uiAccent ?? DEFAULT_UI_ACCENT} onChange={(e) => setConfig({ uiAccent: e.target.value })} className="h-9 w-14 rounded-lg border border-white/10 bg-transparent" />
+              </div>
+            </Section>
+
+            <Section id="ads" show={cfgTabNow === 'ads' && isLinkMode} open={Boolean(openSections['ads'])} onToggle={toggleSection} icon={<Zap className="h-3.5 w-3.5" />} title="Ad manager" summary={`${ads.length} ad${ads.length === 1 ? '' : 's'}`}>
+              {ads.some((a) => a.enabled && a.type.startsWith('admob')) && (
+                <div>
+                  <label className="field-label">AdMob App ID</label>
+                  <input value={cfg.adsAppId ?? ''} onChange={(e) => setConfig({ adsAppId: e.target.value.trim() })} placeholder={TEST_ADMOB.appId} className="input font-mono text-xs" autoCapitalize="none" spellCheck={false} />
+                  <p className="mt-1.5 text-xs text-zinc-500">Empty = Google test ads (safe while testing). Never click your own live ads.</p>
+                </div>
+              )}
+
+              {ads.length === 0 && <p className="rounded-xl border border-dashed border-white/10 p-4 text-center text-xs text-zinc-500">No ads yet. Add as many as you like, each with its own place and timing.</p>}
+
+              {ads.map((ad) => {
+                const open = openAdId === ad.id;
+                const isAdmob = ad.type.startsWith('admob');
+                const fixed = ad.placement === 'top' || ad.placement === 'bottom';
+                const fullscreen = ad.type === 'admob_interstitial' || ad.placement === 'popup';
+                const placementLabel = ad.type === 'admob_interstitial' ? 'Full-screen' : ad.placement === 'top' ? 'Top bar' : ad.placement === 'bottom' ? 'Bottom bar' : ad.placement === 'popup' ? 'Pop-up' : 'Inside page';
+                return (
+                  <div key={ad.id} className={`rounded-2xl border bg-zinc-950/40 transition-colors ${ad.enabled ? 'border-white/[0.08]' : 'border-white/[0.04] opacity-60'}`}>
+                    <div className="flex items-center gap-2 p-3">
+                      <button type="button" onClick={() => setOpenAdId(open ? null : ad.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-800 text-base">{AD_EMOJI[ad.type]}</span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold text-zinc-100">{ad.name}</span>
+                          <span className="block truncate text-xs text-zinc-500">{AD_TYPE_LABELS[ad.type]} · {placementLabel}</span>
+                        </span>
+                      </button>
+                      <input type="checkbox" checked={ad.enabled} onChange={(e) => updateAd(ad.id, { enabled: e.target.checked })} className="switch" aria-label="Ad on/off" />
                     </div>
-                    <input
-                      type="checkbox"
-                      checked={Boolean(cfg.menuEnabled)}
-                      onChange={(e) =>
-                        setConfig({
-                          menuEnabled: e.target.checked,
-                          menuItems: e.target.checked && (cfg.menuItems ?? []).length === 0 ? [{ icon: '🏠', label: 'Home', url: '/' }] : cfg.menuItems ?? [],
-                        })
-                      }
-                      className="switch"
-                    />
-                  </label>
-                  {cfg.menuEnabled && (
-                    <div className="space-y-3">
-                      {(cfg.menuItems ?? []).map((item, idx) => (
-                        <div key={idx} className="space-y-2 rounded-xl border border-white/[0.06] p-3">
-                          <div className="flex gap-2">
-                            <select
-                              value={item.icon}
-                              onChange={(e) => setConfig({ menuItems: (cfg.menuItems ?? []).map((m, j) => (j === idx ? { ...m, icon: e.target.value } : m)) })}
-                              className="input !w-20 !text-lg"
-                            >
-                              {MENU_ICONS.map((ic) => (
-                                <option key={ic} value={ic}>{ic}</option>
-                              ))}
-                            </select>
-                            <input
-                              value={item.label}
-                              maxLength={12}
-                              onChange={(e) => setConfig({ menuItems: (cfg.menuItems ?? []).map((m, j) => (j === idx ? { ...m, label: e.target.value } : m)) })}
-                              placeholder="Name"
-                              className="input flex-1"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setConfig({ menuItems: (cfg.menuItems ?? []).filter((_, j) => j !== idx) })}
-                              className="btn btn-secondary btn-sm"
-                              aria-label="Remove item"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                          <input
-                            value={item.url}
-                            autoCapitalize="none"
-                            autoCorrect="off"
-                            spellCheck={false}
-                            onChange={(e) => setConfig({ menuItems: (cfg.menuItems ?? []).map((m, j) => (j === idx ? { ...m, url: e.target.value } : m)) })}
-                            placeholder="/ or /about or https://..."
-                            className="input font-mono text-xs"
-                          />
+                    {open && (
+                      <div className="space-y-3 border-t border-white/[0.06] p-3">
+                        <div>
+                          <label className="field-label">Name</label>
+                          <input value={ad.name} maxLength={40} onChange={(e) => updateAd(ad.id, { name: e.target.value })} className="input" />
                         </div>
-                      ))}
-                      {(cfg.menuItems ?? []).length < MAX_MENU_ITEMS && (
-                        <button
-                          type="button"
-                          onClick={() => setConfig({ menuItems: [...(cfg.menuItems ?? []), { icon: '🔍', label: '', url: '' }] })}
-                          className="btn btn-secondary btn-sm w-full"
-                        >
-                          <Plus className="h-4 w-4" /> Add item
-                        </button>
-                      )}
-                      <p className="text-xs text-zinc-500">Links starting with / are on your own website (/ = home page).</p>
-                      <div className="flex items-center justify-between">
-                        <div className="text-sm text-zinc-100">Highlight colour</div>
-                        <input
-                          type="color"
-                          value={cfg.uiAccent ?? DEFAULT_UI_ACCENT}
-                          onChange={(e) => setConfig({ uiAccent: e.target.value })}
-                          className="h-9 w-14 rounded-lg border border-white/10 bg-transparent"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
 
-                <div className="card space-y-3">
-                  <h2 className="section-title"><Wrench className="h-3.5 w-3.5" /> App behaviour</h2>
-                  <label className="flex items-center justify-between">
-                    <div>
-                      <div className="text-sm font-medium text-zinc-100">Loading bar</div>
-                      <div className="text-xs text-zinc-500">Thin bar at the top while a page loads</div>
-                    </div>
-                    <input type="checkbox" checked={cfg.loadingBar !== false} onChange={(e) => setConfig({ loadingBar: e.target.checked })} className="switch" />
-                  </label>
-                  <label className="flex items-center justify-between">
-                    <div>
-                      <div className="text-sm font-medium text-zinc-100">Pull to refresh</div>
-                      <div className="text-xs text-zinc-500">Not for games, maps or chat screens</div>
-                    </div>
-                    <input type="checkbox" checked={Boolean(cfg.pullToRefresh)} onChange={(e) => setConfig({ pullToRefresh: e.target.checked })} className="switch" />
-                  </label>
-                  <label className="flex items-center justify-between">
-                    <div>
-                      <div className="text-sm font-medium text-zinc-100">Open other websites in browser</div>
-                      <div className="text-xs text-zinc-500">Links to other domains leave the app</div>
-                    </div>
-                    <input type="checkbox" checked={cfg.externalInBrowser !== false} onChange={(e) => setConfig({ externalInBrowser: e.target.checked })} className="switch" />
-                  </label>
-                </div>
+                        {isAdmob && (
+                          <div>
+                            <label className="field-label">Ad unit ID</label>
+                            <input value={ad.unitId} onChange={(e) => updateAd(ad.id, { unitId: e.target.value.trim() })} placeholder={ad.type === 'admob_banner' ? TEST_ADMOB.banner : TEST_ADMOB.interstitial} className="input font-mono text-xs" autoCapitalize="none" spellCheck={false} />
+                            <p className="mt-1 text-xs text-zinc-500">Empty = Google test ad.</p>
+                          </div>
+                        )}
+                        {ad.type === 'html' && (
+                          <div>
+                            <label className="field-label">Ad code (HTML / script)</label>
+                            <textarea value={ad.html} maxLength={10000} rows={5} spellCheck={false} onChange={(e) => updateAd(ad.id, { html: e.target.value })} placeholder="Paste the code from your ad network here" className="input font-mono text-xs" />
+                          </div>
+                        )}
+                        {ad.type === 'image' && (
+                          <>
+                            <div>
+                              <label className="field-label">Image link</label>
+                              <input value={ad.imageUrl} onChange={(e) => updateAd(ad.id, { imageUrl: e.target.value.trim() })} placeholder="https://example.com/banner.png" className="input text-xs" autoCapitalize="none" spellCheck={false} />
+                            </div>
+                            <div>
+                              <label className="field-label">Opens when tapped</label>
+                              <input value={ad.clickUrl} onChange={(e) => updateAd(ad.id, { clickUrl: e.target.value.trim() })} placeholder="https://example.com/offer" className="input text-xs" autoCapitalize="none" spellCheck={false} />
+                            </div>
+                          </>
+                        )}
 
-                <div className="card space-y-3">
-                  <h2 className="section-title"><Zap className="h-3.5 w-3.5" /> Ads (AdMob)</h2>
-                  <label className="flex items-center justify-between">
-                    <div>
-                      <div className="text-sm font-medium text-zinc-100">Show ads</div>
-                      <div className="text-xs text-zinc-500">Banner above the menu + full-screen ads</div>
-                    </div>
-                    <input type="checkbox" checked={Boolean(cfg.adsEnabled)} onChange={(e) => setConfig({ adsEnabled: e.target.checked })} className="switch" />
-                  </label>
-                  {cfg.adsEnabled && (
-                    <div className="space-y-3">
-                      <div>
-                        <label className="field-label">AdMob App ID</label>
-                        <input value={cfg.adsAppId ?? ''} onChange={(e) => setConfig({ adsAppId: e.target.value.trim() })} placeholder={TEST_ADMOB.appId} className="input font-mono text-xs" autoCapitalize="none" spellCheck={false} />
-                      </div>
-                      <div>
-                        <label className="field-label">Banner ad unit ID</label>
-                        <input value={cfg.adsBannerId ?? ''} onChange={(e) => setConfig({ adsBannerId: e.target.value.trim() })} placeholder={TEST_ADMOB.banner} className="input font-mono text-xs" autoCapitalize="none" spellCheck={false} />
-                      </div>
-                      <div>
-                        <label className="field-label">Full-screen (interstitial) ad unit ID</label>
-                        <input value={cfg.adsInterstitialId ?? ''} onChange={(e) => setConfig({ adsInterstitialId: e.target.value.trim() })} placeholder={TEST_ADMOB.interstitial} className="input font-mono text-xs" autoCapitalize="none" spellCheck={false} />
-                      </div>
-                      <div>
-                        <label className="field-label">Show full-screen ad every (pages)</label>
-                        <input type="number" min={2} max={50} value={cfg.adsInterstitialEvery ?? 5} onChange={(e) => setConfig({ adsInterstitialEvery: Number(e.target.value) })} className="input" />
-                      </div>
-                      <p className="text-xs leading-relaxed text-zinc-500">
-                        Leave all three IDs empty to build with Google test ads (safe for testing). Use test ads while testing: clicking your own live ads can get your AdMob account banned. Website AdSense ads are not allowed inside an app, use AdMob.
-                      </p>
-                    </div>
-                  )}
-                </div>
+                        {ad.type !== 'admob_interstitial' && (
+                          <div>
+                            <label className="field-label">Where to show</label>
+                            <select value={ad.placement} onChange={(e) => updateAd(ad.id, { placement: e.target.value as AdItem['placement'] })} className="input">
+                              <option value="bottom">Bottom of the screen</option>
+                              <option value="top">Top of the screen</option>
+                              {!isAdmob && <option value="popup">Pop-up in the middle</option>}
+                              {!isAdmob && <option value="inpage">Inside the website page</option>}
+                            </select>
+                          </div>
+                        )}
 
-                <div className="card space-y-3">
-                  <h2 className="section-title"><Code2 className="h-3.5 w-3.5" /> Custom CSS / JS (advanced)</h2>
-                  <p className="text-xs text-zinc-500">Runs on every page of your website after it loads. If your website changes, this may stop working.</p>
-                  <div>
-                    <label className="field-label">CSS</label>
-                    <textarea
-                      value={cfg.customCss ?? ''}
-                      maxLength={MAX_CUSTOM_CODE}
-                      onChange={(e) => setConfig({ customCss: e.target.value })}
-                      rows={4}
-                      spellCheck={false}
-                      placeholder=".cookie-banner { display: none; }"
-                      className="input font-mono text-xs"
-                    />
+                        {fixed && !isAdmob && (
+                          <div>
+                            <label className="field-label">Height (dp)</label>
+                            <input type="number" min={30} max={500} value={ad.heightDp} onChange={(e) => updateAd(ad.id, { heightDp: Number(e.target.value) })} className="input" />
+                          </div>
+                        )}
+                        {fixed && (
+                          <label className="flex items-center justify-between">
+                            <div>
+                              <div className="text-sm font-medium text-zinc-100">Close button</div>
+                              <div className="text-xs text-zinc-500">Let people dismiss it until the app restarts</div>
+                            </div>
+                            <input type="checkbox" checked={ad.closable} onChange={(e) => updateAd(ad.id, { closable: e.target.checked })} className="switch" />
+                          </label>
+                        )}
+
+                        {fullscreen && (
+                          <>
+                            {ad.placement === 'popup' && !isAdmob && (
+                              <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                  <label className="field-label">Height (dp)</label>
+                                  <input type="number" min={150} max={500} value={ad.heightDp} onChange={(e) => updateAd(ad.id, { heightDp: Number(e.target.value) })} className="input" />
+                                </div>
+                                <div>
+                                  <label className="field-label">Close after (sec)</label>
+                                  <input type="number" min={0} max={15} value={ad.closeDelaySec} onChange={(e) => updateAd(ad.id, { closeDelaySec: Number(e.target.value) })} className="input" />
+                                </div>
+                              </div>
+                            )}
+                            <div>
+                              <label className="field-label">When to show</label>
+                              <select value={ad.trigger} onChange={(e) => updateAd(ad.id, { trigger: e.target.value as AdItem['trigger'] })} className="input">
+                                <option value="pages">Every few pages</option>
+                                <option value="open">When the app opens</option>
+                              </select>
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              {ad.trigger === 'pages' ? (
+                                <div>
+                                  <label className="field-label">Every N pages</label>
+                                  <input type="number" min={2} max={50} value={ad.every} onChange={(e) => updateAd(ad.id, { every: Number(e.target.value) })} className="input" />
+                                </div>
+                              ) : (
+                                <div>
+                                  <label className="field-label">Delay (sec)</label>
+                                  <input type="number" min={0} max={120} value={ad.delaySec} onChange={(e) => updateAd(ad.id, { delaySec: Number(e.target.value) })} className="input" />
+                                </div>
+                              )}
+                              <div>
+                                <label className="field-label">Max per session</label>
+                                <input type="number" min={0} max={50} value={ad.maxPerSession} onChange={(e) => updateAd(ad.id, { maxPerSession: Number(e.target.value) })} className="input" />
+                              </div>
+                            </div>
+                            <p className="text-xs text-zinc-500">0 = no limit. Two full-screen ads are never shown less than 45 seconds apart.</p>
+                          </>
+                        )}
+
+                        {ad.placement === 'inpage' && !isAdmob && (
+                          <>
+                            <div>
+                              <label className="field-label">Page element (CSS selector)</label>
+                              <input value={ad.selector} onChange={(e) => updateAd(ad.id, { selector: e.target.value })} placeholder="body, #feed, .post:first-child" className="input font-mono text-xs" autoCapitalize="none" spellCheck={false} />
+                            </div>
+                            <div>
+                              <label className="field-label">Position</label>
+                              <select value={ad.position} onChange={(e) => updateAd(ad.id, { position: e.target.value as AdItem['position'] })} className="input">
+                                <option value="before">Before the element</option>
+                                <option value="after">After the element</option>
+                                <option value="start">Inside, at the start</option>
+                                <option value="end">Inside, at the end</option>
+                              </select>
+                            </div>
+                          </>
+                        )}
+
+                        {(ad.placement === 'inpage' || (fullscreen && ad.trigger === 'pages')) && (
+                          <div>
+                            <label className="field-label">Only on pages containing (optional)</label>
+                            <input value={ad.urlContains} onChange={(e) => updateAd(ad.id, { urlContains: e.target.value })} placeholder="/watch or /post/" className="input text-xs" autoCapitalize="none" spellCheck={false} />
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <button type="button" onClick={() => duplicateAd(ad.id)} className="btn btn-secondary btn-sm"><CopyIcon className="h-3.5 w-3.5" /> Duplicate</button>
+                          <button type="button" onClick={() => removeAd(ad.id)} className="btn btn-danger btn-sm"><Trash2 className="h-3.5 w-3.5" /> Delete</button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <div>
-                    <label className="field-label">JavaScript</label>
-                    <textarea
-                      value={cfg.customJs ?? ''}
-                      maxLength={MAX_CUSTOM_CODE}
-                      onChange={(e) => setConfig({ customJs: e.target.value })}
-                      rows={4}
-                      spellCheck={false}
-                      placeholder="document.title = 'My App';"
-                      className="input font-mono text-xs"
-                    />
-                  </div>
-                </div>
-              </>
-            )}
+                );
+              })}
 
-            <div className="card space-y-3">
-              <h2 className="section-title"><Wrench className="h-3.5 w-3.5" /> Project &amp; session</h2>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => addAd('admob_banner')} className="btn btn-secondary btn-sm"><Plus className="h-3.5 w-3.5" /> AdMob banner</button>
+                <button type="button" onClick={() => addAd('admob_interstitial')} className="btn btn-secondary btn-sm"><Plus className="h-3.5 w-3.5" /> AdMob full-screen</button>
+                <button type="button" onClick={() => addAd('html')} className="btn btn-secondary btn-sm"><Plus className="h-3.5 w-3.5" /> HTML / script ad</button>
+                <button type="button" onClick={() => addAd('image')} className="btn btn-secondary btn-sm"><Plus className="h-3.5 w-3.5" /> Image ad</button>
+              </div>
+              <p className="text-xs leading-relaxed text-zinc-500">
+                Custom HTML ads can use any ad network&apos;s code. Website AdSense ads are not allowed inside an app, use AdMob. Follow each network&apos;s rules.
+              </p>
+            </Section>
+
+            <Section id="session" show={cfgTabNow === 'more'} open={Boolean(openSections['session'])} onToggle={toggleSection} icon={<Wrench className="h-3.5 w-3.5" />} title="Project &amp; session">
               <div className="grid grid-cols-2 gap-2">
                 <button type="button" onClick={handleLock} className="btn btn-secondary btn-md">
                   <LogOut className="h-4 w-4" /> Lock app
@@ -1678,11 +2001,12 @@ export default function ApkBuilderApp() {
                 </button>
               </div>
               <p className="hint">Projects are stored on this device only. Use Files → Export Project ZIP to keep a backup.</p>
+                        </Section>
             </div>
           </div>
         )}
 
-        {activeTab === 'build' && (
+        {tabNow === 'build' && (
           <div className="p-4 space-y-4">
             <div className="card space-y-4">
               <div>
@@ -1869,10 +2193,10 @@ export default function ApkBuilderApp() {
         )}
       </main>
 
-      {!keyboardOpen && (
+      {!keyboardOpen && currentProject && (
         <nav className="grid shrink-0 grid-cols-5 border-t border-white/[0.06] bg-zinc-950/90 pb-safe backdrop-blur-xl">
           {[
-            { id: 'editor', label: isLinkMode ? 'Link' : 'Code', icon: isLinkMode ? Link2 : Code2 },
+            { id: 'editor', label: isLinkOnly ? 'Link' : 'Code', icon: isLinkOnly ? Link2 : Code2 },
             { id: 'files', label: 'Files', icon: FolderOpen },
             { id: 'preview', label: 'Preview', icon: Play },
             { id: 'settings', label: 'Config', icon: Settings },
