@@ -6,6 +6,9 @@
   :root {
     color-scheme: dark;
   }
+  html[data-theme='light'] {
+    color-scheme: light;
+  }
 
   /* The app is a fixed full-screen shell. Locking the document stops the whole page
      from scrolling (which used to push the header up and leave a gap above the keyboard). */
@@ -20,8 +23,8 @@
     position: fixed;
     inset: 0;
     width: 100%;
-    background-color: #09090b;
-    color: #f4f4f5;
+    background-color: rgb(var(--c-zinc-950));
+    color: rgb(var(--c-zinc-100));
     -webkit-tap-highlight-color: transparent;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -37,7 +40,7 @@ textarea::-webkit-scrollbar {
   height: 6px;
 }
 textarea::-webkit-scrollbar-thumb {
-  background: #3f3f46;
+  background: rgb(var(--c-zinc-700));
   border-radius: 3px;
 }
 
@@ -119,7 +122,7 @@ textarea::-webkit-scrollbar-thumb {
   }
   .switch::after {
     content: '';
-    @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200;
+    @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-[#ffffff] shadow transition-transform duration-200;
   }
   .switch:checked::after {
     transform: translateX(20px);
@@ -225,3 +228,24 @@ textarea::-webkit-scrollbar-thumb {
 .tk-a { color: #38bdf8; }
 .tk-p { color: #7dd3fc; }
 .tk-m { color: #a1a1aa; }
+
+/* ───────── Light theme: code editor ───────── */
+html[data-theme='light'] .code-layer { color: #27272a; }
+html[data-theme='light'] .code-textarea { caret-color: #000000; }
+html[data-theme='light'] .code-gutter { color: #a1a1aa; }
+html[data-theme='light'] .tk-c { color: #71717a; }
+html[data-theme='light'] .tk-s { color: #15803d; }
+html[data-theme='light'] .tk-n { color: #b45309; }
+html[data-theme='light'] .tk-k { color: #7e22ce; }
+html[data-theme='light'] .tk-l { color: #c2410c; }
+html[data-theme='light'] .tk-f { color: #1d4ed8; }
+html[data-theme='light'] .tk-t { color: #be185d; }
+html[data-theme='light'] .tk-a { color: #0369a1; }
+html[data-theme='light'] .tk-p { color: #0e7490; }
+html[data-theme='light'] .tk-m { color: #52525b; }
+
+/* ───────── Motion helpers ───────── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+.menu-bar { transform-origin: center; transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, width 260ms ease; }
