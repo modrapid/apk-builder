@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyRequestAuth, getGitHubConfig } from '@/lib/auth';
 import {
   ProjectConfig, ProjectFile, UiSettings, validatePackageId, sanitizeRelativePath,
-  clampInt, isHexColor, PERMISSION_IDS, resolveAppUrl, sanitizeUiConfig,
+  clampInt, isHexColor, PERMISSION_IDS, resolveAppUrl, sanitizeUiConfig, isLinkSource,
   DEFAULT_ICON_SCALE, DEFAULT_SPLASH_COLOR, DEFAULT_SPLASH_DURATION,
 } from '@/lib/types';
 
@@ -28,7 +28,8 @@ export async function POST(req: NextRequest) {
     }
 
     // Link mode: the APK is built from a website link only (no project files needed).
-    const isUrlMode = config.sourceType === 'url';
+    const isUrlMode = isLinkSource(config);
+    const isBothMode = config.sourceType === 'both';
     let appUrl = '';
     let uiSettings: UiSettings | null = null;
     if (isUrlMode) {
@@ -37,7 +38,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: resolved.error || 'Invalid website link.' }, { status: 400 });
       }
       appUrl = resolved.url;
-      const uiCheck = sanitizeUiConfig(config, appUrl);
+      const uiCheck = sanitizeUiConfig(config);
       if (!uiCheck.ui) {
         return NextResponse.json({ error: uiCheck.error || 'Invalid app settings.' }, { status: 400 });
       }
@@ -116,7 +117,7 @@ export async function POST(req: NextRequest) {
       versionCode: Math.max(1, Math.floor(Number(config.versionCode) || 1)),
       // A link app cannot work without internet
       internetPermission: isUrlMode ? true : Boolean(config.internetPermission),
-      sourceType: isUrlMode ? 'url' : 'code',
+      sourceType: isBothMode ? 'both' : isUrlMode ? 'url' : 'code',
       appUrl: isUrlMode ? appUrl : '',
       outputFormat,
       iconScale: clampInt(config.iconScale, 50, 100, DEFAULT_ICON_SCALE),
@@ -137,7 +138,13 @@ export async function POST(req: NextRequest) {
       treeItems.push({ path: 'workspace/icon.png', mode: '100644', type: 'blob', sha: iconSha });
     }
 
-    for (const file of isUrlMode ? [] : files) {
+    // link: no files; link + code: only the CSS / JS files that get injected into the website
+    const filesToSend = !isUrlMode
+      ? files
+      : isBothMode && Array.isArray(files)
+        ? files.filter((f) => /\.(css|js)$/i.test(String(f.path)))
+        : [];
+    for (const file of filesToSend) {
       const safePath = sanitizeRelativePath(file.path);
       if (!safePath) {
         return NextResponse.json({ error: `Unsafe file path detected: ${file.path}` }, { status: 400 });
