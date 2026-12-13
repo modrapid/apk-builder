@@ -86,9 +86,7 @@ export const PERMISSION_OPTIONS = [
   { id: 'LOCATION', label: 'Location', hint: 'GPS / geolocation', featured: true },
   { id: 'NOTIFICATIONS', label: 'Notifications', hint: 'Allow the app to post notifications', featured: true },
   { id: 'FILES', label: 'Files & media', hint: 'Photos, videos, music and storage', featured: true },
-  { id: 'VIBRATE', label: 'Vibration', hint: 'navigator.vibrate()', featured: true },
   // ---- under "See all" ----
-  { id: 'NETWORK_STATE', label: 'Network state', hint: 'Detect online / offline', featured: false },
   { id: 'WIFI_STATE', label: 'Wi-Fi state', hint: 'See Wi-Fi connection info', featured: false },
   { id: 'AUDIO_SETTINGS', label: 'Sound settings', hint: 'Change volume / audio mode', featured: false },
   { id: 'BLUETOOTH', label: 'Bluetooth', hint: 'Connect to nearby devices', featured: false },
@@ -99,7 +97,6 @@ export const PERMISSION_OPTIONS = [
   { id: 'ACTIVITY', label: 'Physical activity', hint: 'Step counter / activity recognition', featured: false },
   { id: 'NFC', label: 'NFC', hint: 'Read / write NFC tags', featured: false },
   { id: 'BIOMETRIC', label: 'Biometrics', hint: 'Fingerprint / face unlock', featured: false },
-  { id: 'WAKE_LOCK', label: 'Keep awake', hint: 'Keep screen / CPU awake', featured: false },
   { id: 'BOOT', label: 'Start on boot', hint: 'Run after the phone restarts', featured: false },
 ] as const;
 
@@ -140,6 +137,10 @@ export interface ProjectConfig {
   uiAccent?: string;
   adsAppId?: string;
   ads?: AdItem[];
+  /** all modes */
+  protectText?: boolean; // stop long-press text selection on UI text (your CSS can always override)
+  offlinePage?: 'app' | 'android'; // link modes: what to show when the website cannot load
+  customPermissions?: string; // extra Android permissions, one per line
 }
 
 export interface ApkProject {
@@ -264,8 +265,33 @@ export interface UiSettings {
   adsTestMode: boolean;
   adsAppId: string;
   ads: AdItem[];
-  /** link+code only: gives your JS access to native helpers (window.ZappegApp) */
+  /** gives your JS access to native helpers (window.ZappegApp) on your own pages */
   bridge: boolean;
+  protectText: boolean;
+  offlinePage: 'app' | 'android';
+  customPermissions: string[];
+  /** set by the server: link / link+code app and the website host */
+  link: boolean;
+  appHost: string;
+}
+
+const PERM_NAME_RE = /^(?:android\.permission\.)?([A-Z][A-Z0-9_]{2,60})$/;
+
+/** "READ_CONTACTS" or "android.permission.READ_CONTACTS" (one per line / comma separated) -> full names */
+export function parseCustomPermissions(raw: unknown): { list?: string[]; error?: string } {
+  const parts = String(raw ?? '')
+    .split(/[\s,;]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  for (const part of parts) {
+    const m = PERM_NAME_RE.exec(part.toUpperCase().startsWith('ANDROID.PERMISSION.') ? 'android.permission.' + part.slice(19).toUpperCase() : part.toUpperCase());
+    if (!m) return { error: `Permissions: "${part}" is not a valid Android permission name (example: READ_CONTACTS).` };
+    const full = 'android.permission.' + m[1];
+    if (!out.includes(full)) out.push(full);
+  }
+  if (out.length > 40) return { error: 'Permissions: at most 40 extra permissions.' };
+  return { list: out };
 }
 
 const ADMOB_APP_RE = /^ca-app-pub-\d{16}~\d{10}$/;
@@ -335,6 +361,9 @@ export function sanitizeUiConfig(c: Partial<ProjectConfig>): { ui?: UiSettings; 
     ads.push(ad);
   }
 
+  const perms = parseCustomPermissions(c.customPermissions);
+  if (!perms.list) return { error: perms.error };
+
   let adsAppId = '';
   const needsAdmob = ads.some((a) => a.enabled && (a.type === 'admob_banner' || a.type === 'admob_interstitial'));
   if (needsAdmob) {
@@ -358,7 +387,12 @@ export function sanitizeUiConfig(c: Partial<ProjectConfig>): { ui?: UiSettings; 
       adsTestMode,
       adsAppId,
       ads,
-      bridge: c.sourceType === 'both',
+      bridge: true,
+      protectText: c.protectText !== false,
+      offlinePage: c.offlinePage === 'android' ? 'android' : 'app',
+      customPermissions: perms.list ?? [],
+      link: isLinkSource(c),
+      appHost: '',
     },
   };
 }
