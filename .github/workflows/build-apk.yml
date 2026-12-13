@@ -275,6 +275,50 @@ jobs:
               for name, max_sdk, ask in spec["p"]:
                   perms.setdefault(name, (max_sdk, ask))
               features += spec.get("f", [])
+          # ---- always on: normal permissions (no prompt, no scary text) that make common web APIs work
+          for name in ("VIBRATE", "ACCESS_NETWORK_STATE", "WAKE_LOCK"):
+              perms.setdefault(name, (None, None))
+
+          # ---- permissions your own code needs are detected automatically (code / link + code apps)
+          import glob, re
+          cfg_all = json.load(open("../workspace/config.json", encoding="utf-8"))
+          detected = set()
+          if cfg_all.get("sourceType") in ("code", "both"):
+              for fpath in glob.glob("../workspace/www/**/*", recursive=True):
+                  if not os.path.isfile(fpath) or not re.search(r"\.(html?|js|mjs|jsx|ts|tsx)$", fpath, re.I):
+                      continue
+                  try:
+                      txt = open(fpath, encoding="utf-8", errors="ignore").read()
+                  except OSError:
+                      continue
+                  if re.search(r"getUserMedia|mediaDevices", txt):
+                      has_v, has_a = bool(re.search(r"video", txt)), bool(re.search(r"audio", txt))
+                      if has_v or not has_a:
+                          detected.add("CAMERA")
+                      if has_a or not has_v:
+                          detected.add("RECORD_AUDIO")
+                  if re.search(r"SpeechRecognition", txt):
+                      detected.add("RECORD_AUDIO")
+                  if re.search(r"<input[^>]+capture", txt, re.I):
+                      detected.add("CAMERA")
+                  if re.search(r"geolocation|watchPosition|getCurrentPosition", txt):
+                      detected.add("LOCATION")
+                  if re.search(r"Notification\s*\.\s*requestPermission|new\s+Notification\s*\(", txt):
+                      detected.add("NOTIFICATIONS")
+          for pid in sorted(detected):
+              spec = perm_spec.get(pid)
+              if spec:
+                  for name, max_sdk, ask in spec["p"]:
+                      perms.setdefault(name, (max_sdk, None))  # declared only: the page asks the user when it needs it
+                  features += spec.get("f", [])
+          if detected:
+              print("Permissions detected in your code:", ", ".join(sorted(detected)))
+
+          # ---- extra permissions typed in the builder (Config > Access > Other permissions)
+          for full in ((cfg_all.get("ui") or {}).get("customPermissions") or []):
+              if re.fullmatch(r"android\.permission\.[A-Z][A-Z0-9_]{2,60}", str(full)):
+                  perms.setdefault(str(full)[len("android.permission."):], (None, None))
+
           add = ""
           for name, (max_sdk, ask) in perms.items():
               if (A + name) in s:
