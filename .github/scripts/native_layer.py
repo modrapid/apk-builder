@@ -121,6 +121,7 @@ app_ui = {
     "ads": ads,
     "bridge": True,
     "link": bool(link),
+    "updateUrl": str(ui.get("updateUrl") or ""),
     "appHost": str(ui.get("appHost") or "localhost")[:253],
     "protectText": ui.get("protectText") is not False,
     "offlinePage": "android" if ui.get("offlinePage") == "android" else "app",
@@ -175,6 +176,18 @@ page = (
 write_java(found[0], fill(tpl("MainActivity.java"), **{"__OFFLINE_HTML__": json.dumps(page)}))
 write_java(os.path.join(java_dir, "AdManager.java"), fill(tpl("AdManager.java")))
 write_java(os.path.join(java_dir, "AdsHelper.java"), fill(tpl("AdsHelper.real.java" if uses_admob else "AdsHelper.stub.java")))
+
+# ---- self update (only when an update link is set)
+for name in ("Updater.java", "UpdateReceiver.java"):
+    write_java(os.path.join(java_dir, name), fill(tpl(name)))
+if app_ui["updateUrl"]:
+    mp = "android/app/src/main/AndroidManifest.xml"
+    m = open(mp, encoding="utf-8").read()
+    perms = "".join('    <uses-permission android:name="android.permission.%s" />\n' % p
+                    for p in ("REQUEST_INSTALL_PACKAGES", "UPDATE_PACKAGES_WITHOUT_USER_ACTION"))
+    m = m.replace("</application>", '    <receiver android:name=".UpdateReceiver" android:exported="false" />\n    </application>', 1)
+    m = m.replace("</manifest>", perms + "</manifest>", 1)
+    open(mp, "w", encoding="utf-8").write(m)
 
 # ---- gradle dependency (AdMob only when an AdMob ad is configured)
 if uses_admob:
