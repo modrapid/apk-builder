@@ -113,13 +113,24 @@ export async function POST(req: NextRequest) {
     uiSettings.link = isUrlMode;
     uiSettings.appHost = isUrlMode ? new URL(appUrl).hostname : 'localhost';
 
+    const updateUrl = String(config.updateUrl ?? '').trim();
+    if (updateUrl) {
+      if (!/^https:\/\/[A-Za-z0-9\-._~:/?#@!&*+,;=%()]+$/.test(updateUrl)) {
+        return NextResponse.json({ error: 'Update link must be a valid https:// URL.' }, { status: 400 });
+      }
+      if (config.buildType !== 'release' || outputFormat !== 'apk') {
+        return NextResponse.json({ error: 'Auto update needs a Signed Release APK.' }, { status: 400 });
+      }
+    }
+    uiSettings.updateUrl = updateUrl;
+
     const cleanConfig = {
       appName: config.appName.trim(),
       packageId: config.packageId.trim(),
       versionName: (config.versionName || '1.0.0').replace(/[^0-9a-zA-Z.-]/g, ''),
       versionCode: Math.max(1, Math.floor(Number(config.versionCode) || 1)),
       // A link app cannot work without internet
-      internetPermission: isUrlMode ? true : Boolean(config.internetPermission),
+      internetPermission: isUrlMode || updateUrl ? true : Boolean(config.internetPermission),
       sourceType: isBothMode ? 'both' : isUrlMode ? 'url' : 'code',
       appUrl: isUrlMode ? appUrl : '',
       outputFormat,
