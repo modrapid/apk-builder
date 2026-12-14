@@ -154,6 +154,7 @@ function normalizeConfig(raw: Partial<ProjectConfig> | undefined, fallbackName: 
           .map((a: Partial<AdItem>) => ({ ...newAd((a.type as AdType) || 'html'), ...a } as AdItem))
       : [],
     uiAccent: typeof raw.uiAccent === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.uiAccent) ? raw.uiAccent : DEFAULT_UI_ACCENT,
+    updateUrl: typeof raw.updateUrl === 'string' ? raw.updateUrl.slice(0, 500) : '',
     lastBuiltVersionName: typeof raw.lastBuiltVersionName === 'string' ? raw.lastBuiltVersionName : undefined,
     lastBuiltVersionCode: Number.isFinite(Number(raw.lastBuiltVersionCode)) && Number(raw.lastBuiltVersionCode) > 0 ? Math.floor(Number(raw.lastBuiltVersionCode)) : undefined,
   };
@@ -1589,6 +1590,16 @@ export default function ApkBuilderApp() {
                 )}
               </div>
                         </Section>
+            <Section id="update" show={cfgTabNow === 'app'} open={Boolean(openSections['update'])} onToggle={toggleSection} icon={<Layers className="h-3.5 w-3.5" />} title="In-app update" summary={cfg.updateUrl ? 'On' : 'Off'}>
+              <input
+                type="url"
+                value={cfg.updateUrl ?? ''}
+                onChange={(e) => setConfig({ updateUrl: e.target.value })}
+                placeholder="https://example.com/update.json"
+                className="input"
+              />
+              <p className="mt-2 text-xs opacity-70">Link to your update.json. Needs Signed Release + APK. Leave empty to turn off.</p>
+            </Section>
 
             <Section id="icon" show={cfgTabNow === 'look'} open={Boolean(openSections['icon'])} onToggle={toggleSection} icon={<Palette className="h-3.5 w-3.5" />} title="Icon" summary={cfg.iconBase64 ? 'Custom' : 'Default'}>
               <div className="flex items-center justify-between">
