@@ -140,6 +140,7 @@ export interface ProjectConfig {
   /** all modes */
   protectText?: boolean; // stop long-press text selection on UI text (your CSS can always override)
   offlinePage?: 'app' | 'android'; // link modes: what to show when the website cannot load
+  updateUrl?: string; // https link of update.json (in-app update)
   customPermissions?: string; // extra Android permissions, one per line
 }
 
@@ -270,6 +271,7 @@ export interface UiSettings {
   protectText: boolean;
   offlinePage: 'app' | 'android';
   customPermissions: string[];
+  updateUrl?: string;
   /** set by the server: link / link+code app and the website host */
   link: boolean;
   appHost: string;
