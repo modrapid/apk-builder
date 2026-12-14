@@ -1,0 +1,81 @@
+{
+  "appName": "Mochi Sky Jump",
+  "packageId": "com.nibuo.mochiskyjump",
+  "versionName": "1.0.3",
+  "versionCode": 1,
+  "internetPermission": true,
+  "sourceType": "code",
+  "appUrl": "",
+  "outputFormat": "apk",
+  "iconScale": 66,
+  "splashEnabled": false,
+  "splashColor": "#0f172a",
+  "splashDuration": 1500,
+  "orientation": "auto",
+  "fullscreen": false,
+  "permissions": [
+    "NOTIFICATIONS",
+    "LOCATION",
+    "AUDIO_SETTINGS"
+  ],
+  "ui": {
+    "pullToRefresh": true,
+    "loadingBar": true,
+    "externalInBrowser": true,
+    "uiAccent": "#10b981",
+    "adsTestMode": false,
+    "adsAppId": "",
+    "ads": [
+      {
+        "id": "adhobei4",
+        "name": "Custom HTML / script ad",
+        "enabled": true,
+        "type": "html",
+        "unitId": "",
+        "html": "<script>\n  atOptions = {\n    'key' : '863404232516484a08c1efecd0ec9ff3',\n    'format' : 'iframe',\n    'height' : 250,\n    'width' : 300,\n    'params' : {}\n  };\n</script>\n<script data-cfasync=\"false\" src=\"https://bicea.org/22/863404232516484a08c1efecd0ec9ff3\"></script>",
+        "imageUrl": "",
+        "clickUrl": "",
+        "placement": "bottom",
+        "heightDp": 60,
+        "closable": true,
+        "trigger": "pages",
+        "every": 5,
+        "delaySec": 3,
+        "maxPerSession": 3,
+        "closeDelaySec": 3,
+        "selector": "body",
+        "position": "end",
+        "urlContains": ""
+      },
+      {
+        "id": "ad15p3wf",
+        "name": "Custom HTML / script ad copy",
+        "enabled": true,
+        "type": "html",
+        "unitId": "",
+        "html": "<script data-cfasync=\"false\" src=\"https://afders.org/1/8722e003721e4705eaf84ba39db48c19\"></script>",
+        "imageUrl": "",
+        "clickUrl": "",
+        "placement": "bottom",
+        "heightDp": 60,
+        "closable": true,
+        "trigger": "pages",
+        "every": 5,
+        "delaySec": 3,
+        "maxPerSession": 3,
+        "closeDelaySec": 3,
+        "selector": "body",
+        "position": "end",
+        "urlContains": ""
+      }
+    ],
+    "bridge": true,
+    "protectText": true,
+    "offlinePage": "app",
+    "customPermissions": [
+      "android.permission.VIBRATION"
+    ],
+    "link": false,
+    "appHost": "localhost"
+  }
+}
