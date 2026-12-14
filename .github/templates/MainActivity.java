@@ -79,6 +79,7 @@ public class MainActivity extends BridgeActivity {
     private ProgressBar loadingBar;
     private FrameLayout refreshView;
     private AdManager adManager;
+    private Updater updater;
     private boolean onOfflinePage = false;
     private String offlineUrl = null;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -111,6 +112,7 @@ public class MainActivity extends BridgeActivity {
         offlineAndroid = "android".equals(ui.optString("offlinePage", "app"));
         appHost = ui.optString("appHost", "localhost");
         offlineUserHtml = readAsset("offline.html");
+        updater = new Updater(this, ui.optString("updateUrl", ""));
         buildLayout();
         installWebViewClient();
         installChromeClient();
@@ -122,6 +124,18 @@ public class MainActivity extends BridgeActivity {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (updater != null) updater.onResume();
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        if (updater != null) updater.onStop();
     }
 
     // ---------------------------------------------------------------- layout (ads, loading bar, refresh indicator)
@@ -393,6 +407,12 @@ public class MainActivity extends BridgeActivity {
                     customCallback = callback;
                     ((FrameLayout) getWindow().getDecorView()).addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                     applyImmersive(true);
+                }
+
+                @Override
+                public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> cb, FileChooserParams params) {
+                    if (updater != null) updater.busy = true;
+                    return super.onShowFileChooser(view, cb, params);
                 }
 
                 @Override
