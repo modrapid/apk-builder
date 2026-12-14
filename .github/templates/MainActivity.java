@@ -392,7 +392,7 @@ public class MainActivity extends BridgeActivity {
                     customView = view;
                     customCallback = callback;
                     ((FrameLayout) getWindow().getDecorView()).addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                    setImmersive(true);
+                    applyImmersive(true);
                 }
 
                 @Override
@@ -417,10 +417,10 @@ public class MainActivity extends BridgeActivity {
         } catch (Throwable ignored) {
         }
         customCallback = null;
-        setImmersive(false);
+        applyImmersive(false);
     }
 
-    private void setImmersive(boolean on) {
+    private void applyImmersive(boolean on) {
         View decor = getWindow().getDecorView();
         if (on) {
             decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
@@ -566,7 +566,7 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void setFullscreen(final boolean on) {
             if (!trusted()) return;
-            runOnUiThread(() -> setImmersive(on));
+            runOnUiThread(() -> applyImmersive(on));
         }
 
         @JavascriptInterface
