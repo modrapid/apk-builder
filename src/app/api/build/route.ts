@@ -114,15 +114,16 @@ export async function POST(req: NextRequest) {
     uiSettings.appHost = isUrlMode ? new URL(appUrl).hostname : 'localhost';
 
     const updateUrl = String(config.updateUrl ?? '').trim();
+    const autoUpdate = updateUrl.toLowerCase() === 'auto';
     if (updateUrl) {
-      if (!/^https:\/\/[A-Za-z0-9\-._~:/?#@!&*+,;=%()]+$/.test(updateUrl)) {
+      if (!autoUpdate && !/^https:\/\/[A-Za-z0-9\-._~:/?#@!&*+,;=%()]+$/.test(updateUrl)) {
         return NextResponse.json({ error: 'Update link must be a valid https:// URL.' }, { status: 400 });
       }
       if (config.buildType !== 'release' || outputFormat !== 'apk') {
         return NextResponse.json({ error: 'Auto update needs a Signed Release APK.' }, { status: 400 });
       }
     }
-    uiSettings.updateUrl = updateUrl;
+    uiSettings.updateUrl = autoUpdate ? 'auto' : updateUrl;
 
     const cleanConfig = {
       appName: config.appName.trim(),
