@@ -22,6 +22,8 @@ jobs:
   compile-android-apk:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout Workspace Payload
@@ -426,6 +428,20 @@ jobs:
           PY
           fi
 
+      - name: Resolve Automatic Update Link
+        id: upd
+        run: |
+          URL=$(jq -r '.ui.updateUrl // ""' workspace/config.json)
+          if [ "$URL" = "auto" ]; then
+            TAG="update-${{ steps.meta.outputs.app_id }}"
+            URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/update.json"
+            jq --arg u "$URL" '.ui.updateUrl = $u' workspace/config.json > workspace/config.tmp
+            mv workspace/config.tmp workspace/config.json
+            echo "auto=1" >> "$GITHUB_OUTPUT"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "Automatic update link: $URL"
+          fi
+
       - name: Native App Layer (back button, permissions, menu, ads)
         env:
           APP_ID: ${{ steps.meta.outputs.app_id }}
@@ -623,6 +639,37 @@ jobs:
             "$APKSIGNER" verify --verbose "$OUT_FILE"
           fi
           ls -lh "$OUT_FILE"
+
+      - name: Publish Automatic Update (GitHub Release)
+        if: steps.upd.outputs.auto == '1' && steps.build.outputs.out_kind == 'apk'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.upd.outputs.tag }}
+          OUT_FILE: ${{ steps.build.outputs.out_file }}
+          APP_NAME: ${{ steps.meta.outputs.app_name }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          if [ "$(gh repo view --json isPrivate -q .isPrivate)" = "true" ]; then
+            echo "::warning::This repository is private, so installed apps cannot download updates. Make the repository public."
+          fi
+          SLUG=$(echo "$APP_NAME" | tr -c 'A-Za-z0-9' '-' | sed 's/--*/-/g; s/^-//; s/-$//')
+          [ -n "$SLUG" ] || SLUG="app"
+          APK="${SLUG}-v${VERSION_NAME}-${VERSION_CODE}.apk"
+          cp "$OUT_FILE" "$APK"
+          APK_URL="https://github.com/${GH_REPO}/releases/download/${TAG}/${APK}"
+          jq -n --argjson vc "$VERSION_CODE" --arg vn "$VERSION_NAME" --arg url "$APK_URL" \
+            '{versionCode: $vc, versionName: $vn, apkUrl: $url, notes: ("Version " + $vn + " is ready to install."), force: false}' > update.json
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "App updates ($APP_NAME)" --notes "Published automatically by the builder. Do not delete." --latest=false
+          fi
+          gh release upload "$TAG" "$APK" --clobber
+          gh release view "$TAG" --json assets -q '.assets[].name' | grep -E '\.apk$' | grep -vx "$APK" | while read -r old; do
+            gh release delete-asset "$TAG" "$old" -y || true
+          done
+          gh release upload "$TAG" update.json --clobber
+          echo "Published $APK as update $VERSION_NAME ($VERSION_CODE)"
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
