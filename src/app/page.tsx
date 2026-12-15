@@ -1590,15 +1590,25 @@ export default function ApkBuilderApp() {
                 )}
               </div>
                         </Section>
-            <Section id="update" show={cfgTabNow === 'app'} open={Boolean(openSections['update'])} onToggle={toggleSection} icon={<Layers className="h-3.5 w-3.5" />} title="In-app update" summary={cfg.updateUrl ? 'On' : 'Off'}>
+            <Section id="update" show={cfgTabNow === 'app'} open={Boolean(openSections['update'])} onToggle={toggleSection} icon={<Layers className="h-3.5 w-3.5" />} title="In-app update" summary={cfg.updateUrl ? (cfg.updateUrl === 'auto' ? 'Auto' : 'On') : 'Off'}>
+              <button
+                type="button"
+                onClick={() => setConfig({ updateUrl: cfg.updateUrl === 'auto' ? '' : 'auto' })}
+                className={cfg.updateUrl === 'auto' ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
+              >
+                {cfg.updateUrl === 'auto' ? 'Automatic updates: ON' : 'Turn on automatic updates'}
+              </button>
+              <p className="mt-2 text-xs opacity-70">
+                ON: every Signed Release APK build is published automatically and installed apps update themselves. Nothing else to do. Needs a public GitHub repo.
+              </p>
               <input
-                type="url"
+                type="text"
                 value={cfg.updateUrl ?? ''}
                 onChange={(e) => setConfig({ updateUrl: e.target.value })}
-                placeholder="https://example.com/update.json"
-                className="input"
+                placeholder="auto  (or your own https://.../update.json)"
+                className="input mt-2"
               />
-              <p className="mt-2 text-xs opacity-70">Link to your update.json. Needs Signed Release + APK. Leave empty to turn off.</p>
+              <p className="mt-2 text-xs opacity-70">Needs Signed Release + APK. Leave empty to turn off.</p>
             </Section>
 
             <Section id="icon" show={cfgTabNow === 'look'} open={Boolean(openSections['icon'])} onToggle={toggleSection} icon={<Palette className="h-3.5 w-3.5" />} title="Icon" summary={cfg.iconBase64 ? 'Custom' : 'Default'}>
