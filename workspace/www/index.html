@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#9be1f9">
+    <meta name="format-detection" content="telephone=no">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="description" content="Mochi Sky Jump - a cute endless jumper. Collect stars, dodge storm puffs and unlock Mochi skins. Free to play on Nibuo.">
+    <title>Mochi Sky Jump - Play Free | Nibuo</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="game-wrapper">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- HUD -->
+    <div class="hud">
+        <div class="hud-left">
+            <div class="pills-row">
+                <div class="score-pill">
+                    <span>🏆</span>
+                    <span id="hud-score">0</span>
+                </div>
+                <div class="score-pill">
+                    <span class="star-icon">★</span>
+                    <span id="hud-stars">0</span>
+                </div>
+            </div>
+            <div class="active-buffs">
+                <div class="buff-tag" id="buff-shield">🛡️ Shield</div>
+                <div class="buff-tag" id="buff-magnet">🧲 Magnet</div>
+            </div>
+            <div class="combo-badge" id="combo-badge">Combo x2!</div>
+        </div>
+        <div class="controls-group">
+            <button type="button" class="icon-btn" id="sound-btn" aria-label="Toggle Sound">
+                <svg id="icon-sound-on" viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                <svg id="icon-sound-off" style="display:none;" viewBox="0 0 24 24"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+            </button>
+            <button type="button" class="icon-btn" id="pause-btn" aria-label="Pause Game">
+                <svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+            </button>
+        </div>
+    </div>
+
+    <div class="touch-zones" id="touch-zones" style="display: none;">
+        <div class="touch-badge">◀ Tap Left</div>
+        <div class="touch-badge">Tap Right ▶</div>
+    </div>
+
+    <div class="milestone-banner" id="milestone-banner">🎉 1,000m Milestone!</div>
+    <div id="countdown"></div>
+    <div id="rotate-msg">📱 Please rotate your phone to portrait</div>
+
+    <!-- Start Screen (Home) -->
+    <div class="overlay" id="start-screen">
+        <div class="card">
+            <div class="home-top">
+                <button type="button" class="icon-btn" id="menu-btn" aria-label="Open Menu">
+                    <svg viewBox="0 0 24 24"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg>
+                </button>
+                <a class="brand" href="https://nibuo.com" data-ext>Nibuo</a>
+                <button type="button" class="icon-btn" id="share-btn" aria-label="Share Game">
+                    <svg viewBox="0 0 24 24"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92s2.92-1.31 2.92-2.92-1.31-2.92-2.92-2.92z"/></svg>
+                </button>
+            </div>
+            <div class="mascot-preview" id="start-mascot">
+                <div class="mascot-blush-l"></div>
+                <div class="mascot-blush-r"></div>
+                <div class="mascot-mouth"></div>
+            </div>
+            <h1>Mochi Sky Jump</h1>
+            <p class="subtitle">Soar past clouds, dodge grumpy storm puffs, and unlock cute Mochi skins!</p>
+            <button type="button" class="daily-gift-btn" id="daily-gift-btn">🎁 Claim Daily +20 ★</button>
+            <div class="legend-row">
+                <div class="legend-item">🚀 Rocket</div>
+                <div class="legend-item">🛡️ Shield</div>
+                <div class="legend-item">🧲 Magnet</div>
+                <div class="legend-item">⛈️ Dodge</div>
+            </div>
+            <div class="stats-grid">
+                <div class="stat-box">
+                    <div class="stat-label">Best Score</div>
+                    <div class="stat-val" id="start-best">0</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">Star Bank</div>
+                    <div class="stat-val" id="start-stars">0</div>
+                </div>
+            </div>
+            <button type="button" class="btn-primary btn-full btn-play" id="start-btn">▶ Play Now</button>
+            <div class="btn-row sec-row">
+                <button type="button" class="btn-secondary" id="open-shop-btn">🎨 Skins</button>
+                <button type="button" class="btn-secondary" id="howto-btn">❓ How to Play</button>
+            </div>
+            <div class="controls-hint">Tap Left / Right side or use ← → Keys</div>
+            <div class="save-badge">● Auto-Saved to Device Storage</div>
+
+            <div class="ad-slot" id="ad-home" aria-label="Advertisement"></div>
+
+            <div class="home-footer">
+                <a href="#" data-legal="privacy">Privacy Policy</a>
+                <span>•</span>
+                <a href="#" data-legal="terms">Terms</a>
+                <span>•</span>
+                <a href="https://nibuo.com" data-ext>Powered by Nibuo</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Skins Shop Screen -->
+    <div class="overlay hidden" id="shop-screen">
+        <div class="card">
+            <h1>Mochi Wardrobe</h1>
+            <p class="subtitle">Star Bank: <strong id="shop-stars" style="color:#fb8500;">0 ★</strong> — Tap a Mochi to equip or unlock!</p>
+            <div class="skins-grid" id="skins-grid"></div>
+            <button type="button" class="btn-primary btn-full" id="close-shop-btn">Done</button>
+        </div>
+    </div>
+
+    <!-- Pause Screen -->
+    <div class="overlay hidden" id="pause-screen">
+        <div class="card">
+            <h1>Game Paused</h1>
+            <p class="subtitle">Take a breather! Mochi is floating safely in the sky.</p>
+            <div class="btn-row">
+                <button type="button" class="btn-secondary" id="quit-btn">Home</button>
+                <button type="button" class="btn-primary" id="resume-btn">Resume</button>
+            </div>
+            <div class="ad-slot" id="ad-pause" aria-label="Advertisement"></div>
+        </div>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div class="overlay hidden" id="gameover-screen">
+        <div class="card">
+            <div class="mascot-preview" id="end-mascot">
+                <div class="mascot-blush-l"></div>
+                <div class="mascot-blush-r"></div>
+                <div class="mascot-mouth" style="border-bottom: none; border-top: 3px solid #2d3436; border-radius: 12px 12px 0 0; top: 42px;"></div>
+            </div>
+            <h1 id="gameover-title">Oops! Fell Down</h1>
+            <p class="subtitle" id="gameover-msg">Great flight! Ready to soar even higher?</p>
+            <div class="stats-grid three">
+                <div class="stat-box">
+                    <div class="stat-label">Score</div>
+                    <div class="stat-val" id="end-score">0</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">Best</div>
+                    <div class="stat-val" id="end-best">0</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">Stars</div>
+                    <div class="stat-val" id="end-stars">0</div>
+                </div>
+            </div>
+            <div class="btn-row">
+                <button type="button" class="btn-secondary" id="end-shop-btn">🎨 Skins</button>
+                <button type="button" class="btn-primary" id="restart-btn">Play Again</button>
+            </div>
+            <div class="ad-slot" id="ad-over" aria-label="Advertisement"></div>
+        </div>
+    </div>
+
+    <!-- Menu Drawer -->
+    <div class="overlay top-layer hidden" id="menu-screen">
+        <div class="card menu-card">
+            <h1>Menu</h1>
+            <p class="subtitle">Mochi Sky Jump on <strong>Nibuo</strong></p>
+            <div class="menu-list">
+                <button type="button" class="menu-item" data-action="play">▶️ Play Now</button>
+                <button type="button" class="menu-item" data-action="skins">🎨 Mochi Skins</button>
+                <button type="button" class="menu-item" data-action="howto">❓ How to Play</button>
+                <button type="button" class="menu-item" data-action="sound" id="sound-item">🔊 Sound: On</button>
+                <button type="button" class="menu-item" data-action="vibration" id="vib-item">📳 Vibration: On</button>
+                <button type="button" class="menu-item" data-action="fullscreen">⛶ Fullscreen</button>
+                <button type="button" class="menu-item" data-action="share">📤 Share Game</button>
+                <button type="button" class="menu-item" data-action="privacy">🔒 Privacy Policy</button>
+                <button type="button" class="menu-item" data-action="terms">📄 Terms of Service</button>
+                <button type="button" class="menu-item" data-action="adsettings">🍪 Ads &amp; Cookies</button>
+                <button type="button" class="menu-item" data-action="nibuo">🌐 Visit Nibuo</button>
+            </div>
+            <p class="ver" id="ver"></p>
+            <button type="button" class="btn-secondary btn-full" id="close-menu-btn">Close</button>
+        </div>
+    </div>
+
+    <!-- How To Play -->
+    <div class="overlay top-layer hidden" id="howto-screen">
+        <div class="card">
+            <h1>How to Play</h1>
+            <div class="legal-body">
+                <p>👆 <b>Move:</b> tap the left or right side of the screen (or use ← → / A D keys).</p>
+                <p>🦘 <b>Jump:</b> Mochi bounces automatically when landing on a platform.</p>
+                <p>⭐ <b>Stars:</b> collect them for combo points and spend them on skins.</p>
+                <p>🚀 <b>Rocket</b> blasts you upward, 🛡️ <b>Shield</b> saves you once, 🧲 <b>Magnet</b> pulls stars in.</p>
+                <p>⛈️ <b>Storm Puffs:</b> jump on them from above to defeat them, or avoid them!</p>
+                <p>🔴 Pink springs launch you extra high; dotted platforms break after one jump.</p>
+            </div>
+            <button type="button" class="btn-primary btn-full" id="close-howto-btn">Got it!</button>
+        </div>
+    </div>
+
+    <!-- Privacy / Terms -->
+    <div class="overlay top-layer hidden" id="legal-screen">
+        <div class="card">
+            <h1 id="legal-title">Privacy Policy</h1>
+            <div class="legal-body" id="legal-body"></div>
+            <button type="button" class="btn-primary btn-full" id="close-legal-btn">Close</button>
+        </div>
+    </div>
+
+    <!-- Ads / Cookie Consent -->
+    <div class="consent hidden" id="consent-bar">
+        <p>We use local storage to save your progress, and our ad partners may use cookies to show ads. See our <a href="#" data-legal="privacy">Privacy Policy</a>.</p>
+        <div class="consent-btns">
+            <button type="button" class="btn-secondary" id="consent-no">Decline</button>
+            <button type="button" class="btn-primary" id="consent-yes">Accept</button>
+        </div>
+    </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
